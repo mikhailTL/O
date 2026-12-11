@@ -683,7 +683,12 @@
         if (!ev.taskId && ev.text) setFlash(toneLabel(ev.mood), ev.text, toneOf(ev.mood), 4500);
         break;
       case 'done':
-        if (ev.taskId) { results.set(ev.taskId, clip(ev.result || '', 300)); capMap(results); setFlash('Done', taskTitle(ev.taskId) || clip(ev.result, 80) || 'Task finished', 'success', 5000); changed(); }
+        if (ev.taskId) {
+          results.set(ev.taskId, clip(ev.result || '', 300)); capMap(results);
+          // a Glance's answer arrives through the 'glance' event and stays in the bar; no "Done" over it
+          if (taskTitle(ev.taskId) !== 'Glance') setFlash('Done', taskTitle(ev.taskId) || clip(ev.result, 80) || 'Task finished', 'success', 5000);
+          changed();
+        }
         break;
       case 'error':
         setFlash('Stopped', ev.message || 'The task hit a snag', 'danger', 5000);
@@ -714,6 +719,10 @@
         break;
       case 'island-collapse':
         applyCollapse(!!ev.on);
+        break;
+      case 'glance':
+        if (ev.state === 'looking') setFlash('Glance', 'Looking at your screen…', 'working', 60000);
+        else setFlash('Glance', ev.text || 'Nothing to add', 'idle', 14000);
         break;
       default:
         break;
@@ -777,7 +786,18 @@
   }
 
   // ------------------------------------------------------------ input + clicks
-  island.addEventListener('click', () => { if (mode === 'full') { bridge.togglePanel(); return; } focusInput(); });
+  // Discreet: a click on the circle is a Glance (read-only look at the screen, one line in the bar); typing is
+  // the summon shortcut or a double-click.
+  let clickTimer = null;
+  island.addEventListener('click', () => {
+    if (mode === 'full') { bridge.togglePanel(); return; }
+    if (discreet && !typing) {
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; focusInput(); return; } // double-click: type
+      clickTimer = setTimeout(() => { clickTimer = null; if (typeof bridge.glance === 'function') bridge.glance(); }, 260);
+      return;
+    }
+    focusInput();
+  });
   island.addEventListener('contextmenu', (e) => { e.preventDefault(); if (typeof bridge.petMenu === 'function') bridge.petMenu(); });
   seg.addEventListener('mousedown', (e) => { if (e.target !== input) { e.preventDefault(); focusInput(); } else if (!typing) focusInput(); });
   seg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (typeof bridge.petMenu === 'function') bridge.petMenu(); });

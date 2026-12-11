@@ -725,7 +725,7 @@ function applyAdapt(why) {
   const now = Date.now();
   if (uiRequest && uiRequest.until < now) uiRequest = null;
   const ctx = {
-    lock: islandLock, discreet: !!(settings && settings.get().discreet), collapsed: islandCollapsed, focused: commandBarOpen, fullOpen: panelVisible(), cardOpen: islandCardOpen,
+    lock: islandLock, discreet: !!(settings && settings.get().discreet), collapsed: islandCollapsed, glance: !!(glanceTaskId || (glanceLine && Date.now() < glanceLine.until)), focused: commandBarOpen, fullOpen: panelVisible(), cardOpen: islandCardOpen,
     approvalPending: pendingPerms.size > 0 || !!(goals && goals.pendingCards && goals.pendingCards().length),
     taskRunning: !!(tasks && tasks.running().length), hasStatus: islandHasStatus(),
     hasChips: !!(tasks && tasks.list().some((t) => t.status === 'running' || t.status === 'queued' || (t.endedAt && Date.now() - t.endedAt < 10 * 60 * 1000))),
@@ -1100,6 +1100,28 @@ function sendIslandPrefs() {
   sendToIsland({ type: 'island-prefs', lock: islandLock, discreet: !!s.discreet, presence: Number(s.presence) || 1 });
 }
 
+let glanceTaskId = null;      // the running glance, if any
+let glanceLine = null;        // { text, until }: the last answer, shown in the bar for a few seconds
+function startGlance() {
+  if (glanceTaskId && tasks && tasks.get(glanceTaskId) && tasks.get(glanceTaskId).status === 'running') return;
+  const r = startTask({ prompt: require('./agent').GLANCE_PROMPT, title: 'Glance', source: 'glance', glance: true });
+  if (!r || !r.ok) { glanceLine = { text: (r && r.error) || 'Glance could not start', until: Date.now() + 6000 }; applyAdapt('glance'); return; }
+  glanceTaskId = r.taskId;
+  sendToIsland({ type: 'glance', state: 'looking' });
+  lastAdaptKey = '';
+  applyAdapt('glance');
+}
+function finishGlance(task, ok, result) {
+  if (!task || task.id !== glanceTaskId) return;
+  glanceTaskId = null;
+  const text = String(result || task.error || (ok ? 'Nothing to add' : 'Glance failed')).replace(/\s+/g, ' ').trim().slice(0, 140);
+  glanceLine = { text, until: Date.now() + 14000 };
+  sendToIsland({ type: 'glance', state: 'done', text });
+  lastAdaptKey = '';
+  applyAdapt('glance');
+  setTimeout(() => { if (glanceLine && Date.now() >= glanceLine.until) { glanceLine = null; lastAdaptKey = ''; applyAdapt('glance over'); } }, 14200);
+}
+
 function toggleIsland() {
   if (!islandWin) { createIslandWindow(); rebuildTrayMenu(); return; }
   if (islandWin.isVisible()) { closeCommandBar({ notify: true }); islandWin.hide(); }
@@ -1387,6 +1409,7 @@ function loadAgent() {
     createAgent: (taskId, opts) => new mod.OAgent({
       ...common, taskId, getChatId: () => taskId, onSchedule: handleSchedule, onGoal: handleGoal,
       goalId: (opts && opts.goalId) || (goals && goals.goalForTask(taskId)) || null,
+      glance: !!(opts && opts.glance),
       onPermissionRequest: (req) => askUser({ ...req, taskId }),
     }),
   });
@@ -1454,6 +1477,7 @@ function onTaskEvent(ev) {
 }
 
 function onTaskEnd({ task, ok, sessionId, durationMs, result }) {
+  if (task && task.glance) finishGlance(task, ok, result);
   if (chats) { chats.setSessionFor(task.id, sessionId); broadcast({ type: 'chats' }); }
   if (goals) goals.onTaskEnd({ task, ok, result }).catch((err) => logApp('note', `Goal cycle not recorded: ${err.message}`, { taskId: task.id }));
   // The engine records finished /provision and /computer/run jobs itself: observe only the other tasks.
@@ -1557,7 +1581,7 @@ function stopTask(taskId) {
 }
 
 /** Start a task (or a follow-up in an ended one); its chat is created with the task's id. */
-function startTask({ prompt, taskId, title, source, scheduleId, goalId } = {}) {
+function startTask({ prompt, taskId, title, source, scheduleId, goalId, glance } = {}) {
   if (!tasks) return { ok: false, error: 'O\'s task runner did not load. Check the terminal for errors.' };
   const prior = taskId ? tasks.get(taskId) : null;
   if (taskId && !prior && chats && chats.get(taskId)) {
@@ -1566,7 +1590,7 @@ function startTask({ prompt, taskId, title, source, scheduleId, goalId } = {}) {
     const gid = goalId || (goals && goals.goalForTask(taskId)) || null;
     tasks.tasks.set(taskId, { id: taskId, title: c.title, prompt: '', status: 'done', statusLine: 'Done', mood: 'idle', createdAt: c.createdAt, startedAt: null, endedAt: c.updatedAt, source: gid ? 'goal' : 'user', scheduleId: null, goalId: gid, sessionId: c.sessionId || null, agent: null, result: '', error: '', runs: 0, tools: new Set() });
   }
-  const r = tasks.start({ prompt, taskId, title, source, scheduleId, goalId });
+  const r = tasks.start({ prompt, taskId, title, source, scheduleId, goalId, glance: !!glance });
   if (!r.ok) return r;
   if (chats) { chats.ensureTask(r.taskId, title || null); chats.addUserTo(r.taskId, prompt); broadcast({ type: 'chats' }); }
   if (r.followUp && CORRECTION_RE.test(prompt)) observe({ source: 'correction', task_id: r.taskId, text: prompt.slice(0, 2000), ...(prior ? { outcome: prior.status === 'done' ? 'ok' : 'failed' } : {}) });
@@ -1615,6 +1639,8 @@ function registerIpc() {
   ipcMain.on('island:prefs', (_e, p) => {
     if (!p || typeof p !== 'object') return;
     if (Adapt.LOCKS.includes(p.lock)) islandLock = p.lock;
+    sendIslandPrefs(); // the renderer sends its lock at boot; it gets discreet + presence back
+    if (islandCollapsed) sendToIsland({ type: 'island-collapse', on: true });
     lastAdaptKey = '';
     applyAdapt('prefs');
     rebuildTrayMenu();
@@ -1623,6 +1649,9 @@ function registerIpc() {
   // brings O back.
   ipcMain.on('island:panic', () => panicHide());
   ipcMain.on('island:uncollapse', () => uncollapseIsland('dot tapped'));
+  // Glance: one click on the circle in discreet mode. A read-only look at the screen; the answer is one short
+  // line in the bar, never a card.
+  ipcMain.on('island:glance', () => startGlance());
   ipcMain.handle('ui:morph', (_e, mode, reason) => uiMorph(mode, reason, 'ipc'));
   ipcMain.handle('ui:dock', (_e, edge, offset) => uiDock(edge, offset, 'ipc'));
   ipcMain.on('panel:toggle', togglePanel);

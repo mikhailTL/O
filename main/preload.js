@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('o', {
   islandPrefs: (p) => ipcRenderer.send('island:prefs', p && typeof p === 'object' ? { lock: String(p.lock || 'auto') } : {}),
   panic: () => ipcRenderer.send('island:panic'),
   uncollapse: () => ipcRenderer.send('island:uncollapse'),
+  glance: () => ipcRenderer.send('island:glance'),
   uiMorph: (mode, reason) => ipcRenderer.invoke('ui:morph', String(mode || ''), String(reason || '')),
   uiDock: (edge, offset) => ipcRenderer.invoke('ui:dock', String(edge || ''), Number(offset) || 0),
 

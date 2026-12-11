@@ -89,7 +89,7 @@ class TaskManager extends EventEmitter {
   snapshot(t) {
     return {
       id: t.id, title: t.title, prompt: t.prompt, status: t.status, statusLine: t.statusLine, mood: t.mood,
-      createdAt: t.createdAt, startedAt: t.startedAt, endedAt: t.endedAt, source: t.source, scheduleId: t.scheduleId || null, goalId: t.goalId || null, fast: !!t.fast,
+      createdAt: t.createdAt, startedAt: t.startedAt, endedAt: t.endedAt, source: t.source, scheduleId: t.scheduleId || null, goalId: t.goalId || null, fast: !!t.fast, glance: !!t.glance,
       priority: t.priority || 'normal', pausing: !!t.pauseRequested,
       position: t.status === 'queued' ? this.queue.indexOf(t.id) + 1 : 0, result: clip(t.result, 300), error: clip(t.error, 300),
       runs: t.runs, tools: [...t.tools].slice(0, 20),
@@ -103,7 +103,7 @@ class TaskManager extends EventEmitter {
    * session; with a task that is still active, a new task is started instead.
    * @returns {{ok:boolean, taskId?:string, queued?:boolean, position?:number, followUp?:boolean, error?:string}}
    */
-  start({ prompt, taskId, title, source = 'user', scheduleId = null, goalId = null, priority } = {}) {
+  start({ prompt, taskId, title, source = 'user', scheduleId = null, goalId = null, priority, glance = false } = {}) {
     prompt = String(prompt || '').trim();
     if (!prompt) return { ok: false, error: 'empty prompt' };
     if (this._disposed) return { ok: false, error: 'O is shutting down' };
@@ -130,7 +130,7 @@ class TaskManager extends EventEmitter {
       const warmable = PRIORITIES.includes(priority) ? priority === 'normal' : true;
       let fastRoute = false;
       try { const rm = this.routeModel ? this.routeModel(prompt) : null; fastRoute = !!(rm && rm.route === 'fast'); } catch (_) { fastRoute = false; }
-      if (this._spare && !taskId && !goalId && warmable && !fastRoute) { // the pre-warmed agent already carries this id: claim it for this task
+      if (this._spare && !taskId && !goalId && !glance && warmable && !fastRoute) { // the pre-warmed agent already carries this id: claim it for this task
         id = this._spare.id;
         this._claimed.set(id, this._spare.agent);
         this._spare = null;
@@ -138,7 +138,7 @@ class TaskManager extends EventEmitter {
       }
       id = id || newTaskId();
       t = {
-        id, title: clip(title, 60) || titleOf(prompt), prompt, status: 'queued', statusLine: 'Waiting for a free slot', mood: 'listening',
+        id, title: clip(title, 60) || titleOf(prompt), prompt, glance: !!glance, status: 'queued', statusLine: 'Waiting for a free slot', mood: 'listening',
         createdAt: this.now(), startedAt: null, endedAt: null, source, scheduleId, goalId: goalId ? String(goalId) : null, sessionId: null, agent: null,
         result: '', error: '', runs: 0, tools: new Set(),
         priority: PRIORITIES.includes(priority) ? priority : defaultPriority(source), inFlight: 0, pauseRequested: false, pausing: false, runPrompt: null,
@@ -240,7 +240,7 @@ class TaskManager extends EventEmitter {
       if (priority === 'normal') return a;
       try { if (a.dispose) a.dispose(); } catch (_) {}
     }
-    const a = this.createAgent(t.id, { goalId: t.goalId || null });
+    const a = this.createAgent(t.id, { goalId: t.goalId || null, glance: !!t.glance });
     a.priority = priority;
     a.sessionId = t.sessionId || null;
     return a;

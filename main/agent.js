@@ -63,6 +63,11 @@ const ALLOWED_TOOLS_FLAG = [...SAFE_TOOLS, 'mcp__o__provision', 'mcp__playwright
 // A goal cycle's browser calls are not pre-allowed: each one reaches the bridge's approve tool, where checkpoint
 // actions (publish, send, delete, ...) are held until the person approves them in O.
 const GOAL_ALLOWED_TOOLS_FLAG = ALLOWED_TOOLS_FLAG.filter((t) => t !== 'mcp__playwright');
+// Glance (discreet mode, one click on the circle): look at the screen and answer in one short line. Read-only by
+// construction: no clicking, typing, browsing or files — these are the only tools the process may call.
+const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
+const GLANCE_MAX_TURNS = 6;
+const GLANCE_PROMPT = `Glance. Look at what is on the user's screen right now (mcp__o__see_screen once; mcp__o__tab_read or mcp__o__computer_tree only if the screenshot is not enough) and give the ONE most useful thing to say about it: the answer to the question that is showing, the gist of the text, the error and its fix, the next step — whatever helps most. Do NOT click, type, scroll, navigate, open anything or change anything: you are only looking. Reply with that one line alone, at most 12 words, no preamble, no markdown, no quotes. If nothing on the screen calls for a reply, say what it is in 5 words.`;
 
 // GenUI (Phase 3): frames POSTed to /ui by the engine and the bridge's ui_emit tool. Only the
 // envelope is checked here; the renderer validates the component schema before drawing anything.
@@ -522,7 +527,7 @@ class OAgent extends EventEmitter {
    * @param {() => ({url:string, token:string}|null)} [o.getEngine]  running engine endpoint, if any
    * @param {() => (string|null)} [o.getChatId]  id of the open chat: the bridge's GenUI surface is `chat:<id>` (else `chat:default`)
    */
-  constructor({ userDataDir, getSettings, onPermissionRequest, captureScreen, getLinkEndpoint, actionLog, getEngine, getChatId, taskId, onSchedule, onGoal, goalId, findStagehand: findStagehandImpl } = {}) {
+  constructor({ userDataDir, getSettings, onPermissionRequest, captureScreen, getLinkEndpoint, actionLog, getEngine, getChatId, taskId, onSchedule, onGoal, goalId, glance, findStagehand: findStagehandImpl } = {}) {
     super();
     this.findStagehand = typeof findStagehandImpl === 'function' ? findStagehandImpl : findStagehand;
     // A task agent (one per task in main/tasks.js) tags every event and log entry with its task id and
@@ -532,6 +537,7 @@ class OAgent extends EventEmitter {
     this.onSchedule = onSchedule || null; // POST /schedule from the bridge's schedule tools
     this.onGoal = onGoal || null;         // POST /goal from the bridge's goal tools and its checkpoint gate
     this.goalId = goalId ? String(goalId) : null; // a goal cycle: the bridge gates checkpoint actions
+    this.glance = !!glance;                         // a read-only look at the screen with a one-line answer
     this._warm = null; // a pre-spawned idle Claude Code process (prewarm)
     this.userDataDir = userDataDir || path.join(os.homedir(), '.o');
     this.getSettings = getSettings || (() => ({}));
@@ -1003,13 +1009,14 @@ class OAgent extends EventEmitter {
       '-p',
       '--output-format', 'stream-json',
       '--verbose',
-      '--max-turns', String(route && route.route === 'fast' ? MAX_TURNS_FAST : MAX_TURNS),
+      '--max-turns', String(this.glance ? GLANCE_MAX_TURNS : route && route.route === 'fast' ? MAX_TURNS_FAST : MAX_TURNS),
       '--append-system-prompt-file', files.personaFile,
       '--permission-prompt-tool', 'mcp__o__approve',
       '--strict-mcp-config',
       '--mcp-config', files.mcpFile,
-      '--allowedTools', (this.goalId ? GOAL_ALLOWED_TOOLS_FLAG : ALLOWED_TOOLS_FLAG).join(','),
+      '--allowedTools', (this.glance ? GLANCE_ALLOWED_TOOLS_FLAG : this.goalId ? GOAL_ALLOWED_TOOLS_FLAG : ALLOWED_TOOLS_FLAG).join(','),
     ];
+    if (this.glance) args.push('--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,mcp__playwright,mcp__sandbox,mcp__stagehand,mcp__o__tab_act,mcp__o__tab_open,mcp__o__computer_run,mcp__o__provision,mcp__o__script_run,mcp__o__win_powershell');
     if (model) args.push('--model', model);
     if (resume) args.push('--resume', resume);
     // The prompt itself goes in on stdin (avoids quoting issues and variadic-flag swallowing).
@@ -1264,4 +1271,4 @@ class OAgent extends EventEmitter {
   }
 }
 
-module.exports = { INTERNAL_PAGES, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
+module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
