@@ -333,6 +333,25 @@ function ok(cond, label) {
     sa.dispose();
   }
 
+  {
+    // Glance (one click in discreet mode): a look, not a task. One MCP server, a three-line persona, the fast
+    // model, four turns: a cold full-agent start (browser launch, profile copy) is what made a glance take ages.
+    const { routeModel } = require('../agent');
+    const ga = new OAgent({ userDataDir, getSettings: () => ({ permissionMode: 'log', browserMode: 'auto', stagehand: true, proxyEnabled: true, proxyToken: 'x', mcpServers: '{"mine":{"command":"x"}}' }), glance: true, taskId: 'g1' });
+    await ga.ensureServer();
+    const f = ga.writeMcpConfig ? await ga.writeMcpConfig() : null;
+    const cfg = JSON.parse(fs.readFileSync(f.mcpFile, 'utf8'));
+    ok(Object.keys(cfg.mcpServers).join() === 'o', 'glance: only the o bridge server (no playwright, sandbox, stagehand or user servers)');
+    ok(cfg.mcpServers.o.env.O_GLANCE === '1' && cfg.mcpServers.o.env.O_TASK_ID === 'g1', 'glance: bridge env marks the glance and its task');
+    ok(fs.readFileSync(f.personaFile, 'utf8').length < 400, 'glance: short persona');
+    const r = routeModel('Glance. Look at …', { model: 'opus', fastModel: 'haiku' }, { glance: true });
+    ok(r.route === 'fast' && r.model === 'haiku', 'glance: routed to the fast model');
+    ok(routeModel('x', { model: 'opus', fastModel: 'off' }, { glance: true }).route === 'main', 'glance: fastModel off → main model');
+    const args = ga._buildArgs({ permissionMode: 'log' }, f, null, r);
+    ok(args[args.indexOf('--max-turns') + 1] === '4' && args.includes('--disallowedTools'), 'glance: four turns, acting tools disallowed');
+    ga.dispose();
+  }
+
   agent.dispose();
   bare.dispose();
   try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}

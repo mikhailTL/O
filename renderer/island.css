@@ -224,6 +224,15 @@ body.mb #panic { top: calc(var(--top) + var(--island-h) / 2 - 9px); }
 @media (hover: hover) { #panic:hover { color: var(--ol-text); } }
 #panic:active { transform: scale(0.9); }
 body.discreet.dot #island .line, body.discreet.dot #island .meta { display: none; }
+/* Discreet at rest: no glass plate at all. The bar's own wallpaper shows through and only the ring (and the ×)
+   sit on it, at the presence level; a hair of dark outline keeps the white ring legible on a light bar. The plate
+   comes back while the pointer is on it or the person is typing, so the input still reads as a field. */
+body.discreet:not(.hover):not(.typing) .ol-goo { opacity: 0 !important; }
+body.discreet:not(.hover):not(.typing) #island .rim { opacity: 0; }
+body.discreet:not(.hover):not(.typing) #island, body.discreet:not(.hover):not(.typing) #panic { background: transparent; border-color: transparent; box-shadow: none; }
+body.discreet:not(.hover):not(.typing) #island .island-row, body.discreet:not(.hover):not(.typing) #panic { opacity: calc(0.12 + 0.88 * var(--p)); }
+body.discreet:not(.hover):not(.typing) .ring svg { filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 2.5px rgba(255, 255, 255, calc(0.7 * var(--p)))); }
+body.discreet:not(.hover):not(.typing) #panic svg { filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.55)); }
 body.discreet:not(.typing) #seg, body.discreet:not(.typing) .g-seg, body.discreet:not(.typing) #chips, body.discreet:not(.typing) #expand { display: none; }
 /* an approval or a finished task in discreet mode: a slow breath of the ring instead of a card */
 body.discreet.attention #island .ring-halo { animation: o-breathe 2.4s ease-in-out infinite; }

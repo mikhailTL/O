@@ -66,7 +66,8 @@ const GOAL_ALLOWED_TOOLS_FLAG = ALLOWED_TOOLS_FLAG.filter((t) => t !== 'mcp__pla
 // Glance (discreet mode, one click on the circle): look at the screen and answer in one short line. Read-only by
 // construction: no clicking, typing, browsing or files — these are the only tools the process may call.
 const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
-const GLANCE_MAX_TURNS = 6;
+const GLANCE_MAX_TURNS = 4;
+const GLANCE_PERSONA = `You are O, glancing at the user's screen. One look (mcp__o__see_screen), then one short line. You never act, never ask, never explain yourself. If the screen is a question or a problem, the line is the answer, with the key number or word first.`;
 const GLANCE_PROMPT = `Glance. Look at what is on the user's screen right now (mcp__o__see_screen once; mcp__o__tab_read or mcp__o__computer_tree only if the screenshot is not enough) and give the ONE most useful thing to say about it: the answer to the question that is showing, the gist of the text, the error and its fix, the next step — whatever helps most. Do NOT click, type, scroll, navigate, open anything or change anything: you are only looking. Reply with that one line alone, at most 12 words, no preamble, no markdown, no quotes. If nothing on the screen calls for a reply, say what it is in 5 words.`;
 
 // GenUI (Phase 3): frames POSTed to /ui by the engine and the bridge's ui_emit tool. Only the
@@ -304,7 +305,7 @@ const MULTI_STEP = /\b(?:and|then|after|afterwards|also|plus|compare|research|an
  * Which model a run uses: settings.fastModel (default 'haiku') for short, single-verb, fresh tasks; the main
  * settings.model for the rest. A cheap heuristic, no model call. @returns {{model:string, route:'fast'|'main', reason:string}}
  */
-function routeModel(prompt, s, { resume = false, goal = false } = {}) {
+function routeModel(prompt, s, { resume = false, goal = false, glance = false } = {}) {
   const b = brainConfig(s);
   if (b) return { model: b.model, route: 'main', reason: `custom brain (${b.baseUrl})` };
   const main = String((s && s.model) || '');
@@ -313,6 +314,7 @@ function routeModel(prompt, s, { resume = false, goal = false } = {}) {
   const keep = (reason) => ({ model: main, route: 'main', reason });
   if (!fast || /^off$/i.test(fast)) return keep('fastModel is off');
   if (fast === main) return keep('fastModel is the main model');
+  if (glance) return { model: fast, route: 'fast', reason: 'glance: one look, one line' };
   if (goal) return keep('goal cycle');
   if (resume) return keep('follow-up in an existing session');
   const p = String(prompt || '').trim();
@@ -793,6 +795,7 @@ class OAgent extends EventEmitter {
 
   _writeMcpConfig(s) {
     fs.mkdirSync(this.userDataDir, { recursive: true });
+    if (this.glance) return this._writeGlanceConfig(s);
     // One Chromium profile per task: Chromium refuses a second instance on the same user-data-dir, so with up to
     // three parallel tasks (and Stagehand beside Playwright) the second launch used to fail or time out. Each
     // task starts from a copy of the seed profile (cookies, logins) and the seed is refreshed from the last
@@ -949,6 +952,36 @@ class OAgent extends EventEmitter {
     return { mcpFile: file, personaFile: sp, noBrowser, linked, fingerprint, stagehand: !!stagehandDir, sandbox: !!tmac };
   }
 
+  /**
+   * Glance is a look, not a task: one MCP server (O's own bridge, for see_screen / tab_read / computer_tree),
+   * no Playwright browser to launch, no Chromium profile to copy, no sandbox, no Stagehand, none of the user's
+   * servers, and a persona of three lines. That is what makes a click answer in seconds instead of a cold
+   * full-agent start.
+   */
+  _writeGlanceConfig(s) {
+    const base = `http://127.0.0.1:${this._port}`;
+    const nodeEnv = process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {};
+    const bridgeEnv = {
+      ...nodeEnv,
+      O_PERM_URL: `${base}/approve`, O_SCREEN_URL: `${base}/screen`, O_PERM_TOKEN: this._token,
+      O_LOG_URL: `${base}/log`, O_LOG_TOKEN: this._token, O_UI_URL: `${base}/ui`,
+      O_SESSION_SURFACE: this._sessionSurface(), O_PERMISSION_MODE: s.permissionMode,
+      O_SCHEDULE_URL: `${base}/schedule`, O_GOAL_URL: `${base}/goal`, O_GLANCE: '1',
+    };
+    if (this.taskId) bridgeEnv.O_TASK_ID = this.taskId;
+    bridgeEnv.O_TASK_PRIORITY = 'high';
+    const cfg = { mcpServers: { o: { type: 'stdio', command: process.execPath, args: [BRIDGE_MCP.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)], env: bridgeEnv } } };
+    const tag = this.fileTag ? '-' + this.fileTag : '';
+    const file = path.join(this.userDataDir, `o-mcp${tag}.json`);
+    const cfgText = JSON.stringify(cfg, null, 2);
+    fs.writeFileSync(file, cfgText, { mode: 0o600 });
+    const sp = path.join(this.userDataDir, `o-persona${tag}.md`);
+    const personaText = GLANCE_PERSONA;
+    fs.writeFileSync(sp, personaText);
+    const fingerprint = crypto.createHash('sha256').update('glance\0' + cfgText + '\0' + personaText).digest('hex');
+    return { mcpFile: file, personaFile: sp, noBrowser: true, linked: false, fingerprint, stagehand: false, sandbox: false };
+  }
+
   _spawnChild(s, args) {
     return spawnClaude(s.claudePath, args, { cwd: s.cwd, env: agentEnv(brainEnv(s)), stdio: ['pipe', 'pipe', 'pipe'] });
   }
@@ -1060,7 +1093,7 @@ class OAgent extends EventEmitter {
     const s = this.settings();
     this._lastSettings = s;
     const files = this._writeMcpConfig(s);
-    const route = routeModel(prompt, s, { resume: !!resume, goal: !!this.goalId });
+    const route = routeModel(prompt, s, { resume: !!resume, goal: !!this.goalId, glance: this.glance });
     this.lastRoute = route;
     this._log({ kind: 'note', summary: `Model: ${route.model || 'default'} (${route.route}: ${route.reason})`, detail: { route: route.route, model: route.model || null, reason: route.reason, mainModel: s.model || null, fastModel: s.fastModel || null, stagehand: !!files.stagehand } });
     const args = this._buildArgs(s, files, resume, route);

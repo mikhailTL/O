@@ -1864,6 +1864,8 @@ function registerIpc() {
   function applySettings(partial, consented) {
     const before = settings.get();
     if (ambientMod) partial = ambientMod.consentFilter(before, partial, consented);
+    // Turning Discreet on at full presence would leave the bar as bold as ever: it starts semi-discreet (Subtle).
+    if (partial && partial.discreet === true && !before.discreet && (Number(before.presence) || 1) >= 0.99 && partial.presence == null) partial = { ...partial, presence: 0.45 };
     const r = settings.set(partial);
     if (consented && r[consented] === true && before[consented] !== true) logApp('policy', `Sensor turned on after confirmation: ${consented}`, { key: consented });
     if (r.evolveAskBeforeInstall !== before.evolveAskBeforeInstall) {

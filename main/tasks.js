@@ -224,7 +224,14 @@ class TaskManager extends EventEmitter {
   }
 
   _pump() {
-    while (this.queue.length && this.running().length < this.maxParallel()) {
+    // A glance (one look at the screen) never waits behind tasks and never takes a slot from them.
+    for (const id of this.queue.filter((id) => { const t = this.get(id); return t && t.glance; })) {
+      this.queue.splice(this.queue.indexOf(id), 1);
+      const t = this.get(id);
+      if (t && t.status === 'queued') this._run(t);
+    }
+    const busy = () => this.running().filter((t) => !t.glance).length;
+    while (this.queue.length && busy() < this.maxParallel()) {
       const t = this.get(this.queue.shift());
       if (!t || t.status !== 'queued') continue;
       this._run(t);
