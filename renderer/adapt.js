@@ -52,6 +52,8 @@
     // What the user did on purpose always wins.
     if (c.fullOpen) return out('full', 'dashboard open');
     if (c.focused) return out('cluster', 'typing');
+    // Discreet: the O circle and nothing else, whatever is going on; a click is the only way in.
+    if (c.discreet) return out('dot', c.approvalPending ? 'discreet (approval waiting)' : 'discreet');
     if (c.cardOpen) return out('card', 'card open');
     const lock = LOCKS.includes(c.lock) ? c.lock : 'auto';
     const near = c.hover || (typeof c.cursorDist === 'number' && c.cursorDist < C.NEAR_PX);

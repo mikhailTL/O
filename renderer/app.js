@@ -48,6 +48,7 @@
   let mode = 'pill';     // dot | pill | cluster | card | full
   let typing = false;    // the input has keyboard focus (main: commandBarOpen)
   let hovering = false;
+  let discreet = false;  // discreet mode: circle only, hugging the system bar, with the emergency ×
   let openKey = null;    // the chip whose card is open
   let cardH = 0;
   let cardTimer = null;  // a finished task's card closes itself (A3): 20 s, unless the pointer is on it
@@ -137,6 +138,7 @@
     const s = status();
     const tone = s.tone === 'working' ? 'is-working' : s.tone === 'attention' ? 'is-attention' : s.tone === 'success' ? 'is-success' : s.tone === 'danger' ? 'is-danger' : 'is-idle';
     if (!ring.classList.contains(tone)) ring.className = 'ring ' + tone;
+    body.classList.toggle('attention', s.tone === 'attention');
     const key = s.k + '|' + clip(s.v, 80) + '|' + mode;
     metaEl.textContent = s.meta || '';
     if (key === lastKey) return;
@@ -219,6 +221,7 @@
     const cdx = on ? lay.cdx : 0;
     let x0 = r.x + cdx, y0 = r.y, x1 = r.x + cdx + r.width, y1 = r.y + r.height;
     const add = (x, y, w, h) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h); };
+    if (discreet && panicBtn && !panicBtn.hidden) add(r.x + cdx + r.width + 6, r.y + (r.height - 18) / 2, 18, 18); // the emergency ×
     if (on && lay.seg) {
       const drop = G.barDrop(LY);
       add(x0 - 10 - 22, r.y + drop, 22, r.height); // the expand circle, left of the circle
@@ -316,7 +319,7 @@
 
   /** Diff the wanted chips against the live ones, then spring everything to its slot. */
   function syncChips() {
-    const want = clusterOn() ? chipItems() : [];
+    const want = clusterOn() && !(discreet && !typing) ? chipItems() : []; // discreet: chips only while typing
     const keys = new Set(want.map((x) => x.key));
     if (openKey && !keys.has(openKey) && openKey !== '+more') closeCard();
     const n = want.length;
@@ -699,11 +702,31 @@
         break;
       case 'island-prefs':
         savePrefs({ lock: ev.lock || prefs.lock || 'auto' });
+        applyDiscreet(ev);
         break;
       default:
         break;
     }
   });
+
+  // ------------------------------------------------------------ discreet mode + presence (main: settings)
+  const panicBtn = document.getElementById('panic');
+  function applyDiscreet(ev) {
+    if (typeof ev.discreet === 'boolean') discreet = ev.discreet;
+    if (typeof ev.presence === 'number' && ev.presence > 0) root.style.setProperty('--presence', String(Math.min(1, Math.max(0.1, ev.presence))));
+    body.classList.toggle('discreet', discreet);
+    if (panicBtn) { panicBtn.hidden = !discreet; panicBtn.tabIndex = discreet ? 0 : -1; }
+    if (discreet && openKey) closeCard();
+    lastKey = ''; lastShapeKey = '';
+    renderIsland();
+    setIslandWidth(effectiveWidth());
+    syncChips();
+    reportShape();
+  }
+  if (panicBtn) {
+    panicBtn.addEventListener('click', (e) => { e.stopPropagation(); if (typeof bridge.panic === 'function') bridge.panic(); });
+    panicBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (typeof bridge.panic === 'function') bridge.panic(); } });
+  }
 
   function toneOf(mood) { return mood === 'error' ? 'danger' : mood === 'success' ? 'success' : mood === 'idle' ? 'idle' : 'working'; }
   function toneLabel(mood) { return mood === 'error' ? 'Stopped' : mood === 'success' ? 'Done' : mood === 'browsing' ? 'Browsing' : 'Note'; }
@@ -766,7 +789,7 @@
   }
   window.addEventListener('mousemove', (e) => {
     const t = e.target;
-    const solid = t !== stage && t !== chipsEl && t !== document.body && t !== document.documentElement && !!t.closest && !!t.closest('#island, #seg, #expand, .chip, #card');
+    const solid = t !== stage && t !== chipsEl && t !== document.body && t !== document.documentElement && !!t.closest && !!t.closest('#island, #seg, #expand, #panic, .chip, #card');
     setIgnore(!solid);
     setHover(solid);
   });

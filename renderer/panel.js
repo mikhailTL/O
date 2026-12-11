@@ -779,7 +779,7 @@
 
   // ------------------------------------------------------------ settings
 
-  const FIELDS = ['brain', 'brainBaseUrl', 'brainApiKey', 'brainModel', 'theme', 'islandPosition', 'openAtLogin', 'maxParallelTasks', 'permissionMode', 'browserMode', 'extensionToken', 'browserProfile', 'screenAccess', 'quiet', 'autoUpdateCheck', 'updateRepo', 'updateBranch', 'updatePath', 'updateToken', 'browserHeadless', 'sandboxVm', 'browser', 'browserPath', 'cwd', 'claudePath', 'model',
+  const FIELDS = ['brain', 'brainBaseUrl', 'brainApiKey', 'brainModel', 'theme', 'islandPosition', 'discreet', 'presence', 'openAtLogin', 'maxParallelTasks', 'permissionMode', 'browserMode', 'extensionToken', 'browserProfile', 'screenAccess', 'quiet', 'autoUpdateCheck', 'updateRepo', 'updateBranch', 'updatePath', 'updateToken', 'browserHeadless', 'sandboxVm', 'browser', 'browserPath', 'cwd', 'claudePath', 'model',
     'vllmUrl', 'vllmModel', 'screenpipeDb', 'sandboxRoot', 'maxRemediationAttempts', 'enginePython',
     'proxyEnabled', 'proxyPort', 'proxyConcurrency', 'proxyMode',
     'mcpServers', 'highRiskSandbox', 'e2bApiKey', 'dockerImage', 'swarmEnabled', 'cuCandidates', 'cuMaxHeals', 'vllmVisionModel', 'genuiEnabled', 'genuiSandbox',
@@ -803,6 +803,9 @@
       if (k === 'evolveAskBeforeInstall' && !el.dataset.watch) { el.dataset.watch = '1'; el.addEventListener('change', async () => { await o.setSettings({ evolveAskBeforeInstall: el.checked }); if (window.__oEvolve) window.__oEvolve.refresh(); }); }
       // The Island moves at once, so the pick can be judged in place (Save keeps it too).
       if (k === 'islandPosition' && !el.dataset.watch) { el.dataset.watch = '1'; el.addEventListener('change', () => { o.setSettings({ islandPosition: el.value }).catch(() => {}); }); }
+      // discreet and presence apply live (no Save needed): the Island is what you are looking at while you change them
+      if (k === 'discreet' && !el.dataset.watch) { el.dataset.watch = '1'; el.addEventListener('change', () => { o.setSettings({ discreet: el.checked }).catch(() => {}); }); }
+      if (k === 'presence' && !el.dataset.watch) { el.dataset.watch = '1'; el.addEventListener('input', () => { o.setSettings({ presence: parseFloat(el.value) }).catch(() => {}); }); }
       if (k === 'browserMode' && !el.dataset.watch) { el.dataset.watch = '1'; el.addEventListener('change', async () => { await o.setSettings({ browserMode: el.value }); refreshExtension(); }); }
       // Brain: the endpoint fields show only for a custom endpoint (Save persists them like the rest).
       if (k === 'brain' && !el.dataset.watch) { el.dataset.watch = '1'; el.addEventListener('change', syncBrainFields); }
@@ -1219,6 +1222,7 @@
       if (!el) continue;
       if (k === 'mcpServers') { if (mcpOk) partial[k] = el.value.trim() || '{}'; continue; }
       if (el.type === 'checkbox') partial[k] = el.checked;
+      else if (el.type === 'range') { const n = parseFloat(el.value); if (Number.isFinite(n)) partial[k] = n; }
       else if (el.type === 'number') {
         const fractional = String(el.step || '').includes('.');
         const n = fractional ? parseFloat(el.value) : parseInt(el.value, 10);

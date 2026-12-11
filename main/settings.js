@@ -9,6 +9,10 @@ const DEFAULTS = Object.freeze({
   // Where the Island sits: 'auto' (inside the macOS menu bar / on the notch; bottom centre above the taskbar on
   // Windows and Linux) | 'menubar' | 'top' | 'bottom' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'hidden'
   islandPosition: 'auto',
+  // Discreet mode: only the O circle hugging the menu bar / taskbar, an emergency × beside it, no text, no chips,
+  // no cards or notifications popping up; everything waits for a click. presence: 1 = bold and glowy … 0.1 = ghost.
+  discreet: false,
+  presence: 1,
   islandNotchWidth: 185, // 80..400 pt: the notch the Island grows out of on notched MacBooks
   // Non-notch menu bar: space reserved for the app menus (left) and status items (right); neither can be
   // measured from Electron, so the capsule stays in the gap between these zones (never over a menu).
@@ -193,6 +197,8 @@ function sanitize(obj) {
   const out = {};
   if (THEMES.includes(obj.theme)) out.theme = obj.theme;
   if (ISLAND_POSITIONS.includes(obj.islandPosition)) out.islandPosition = obj.islandPosition;
+  if (typeof obj.discreet === 'boolean') out.discreet = obj.discreet;
+  if (Number.isFinite(Number(obj.presence))) out.presence = Math.min(1, Math.max(0.1, Math.round(Number(obj.presence) * 100) / 100));
   if (obj.islandNotchWidth !== undefined && obj.islandNotchWidth !== null && obj.islandNotchWidth !== '') {
     const n = parseInt(obj.islandNotchWidth, 10);
     if (Number.isFinite(n)) out.islandNotchWidth = Math.max(80, Math.min(400, n));

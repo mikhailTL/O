@@ -135,6 +135,15 @@
           <option value="hidden">Hidden (the shortcut and the tray still open O)</option>
         </select>
       </label>
+      <label class="row check">
+        <input type="checkbox" id="set-discreet">
+        <span>Discreet mode: only the O circle, hugging the menu bar / taskbar, with an emergency × beside it. No text, chips, cards or notifications; everything waits for your click.</span>
+      </label>
+      <label class="row">
+        <span>Presence</span>
+        <input type="range" id="set-presence" min="0.1" max="1" step="0.05" aria-label="Presence: ghost to bold">
+        <span class="hint">Ghost → bold. Low values blend into the bar; hovering or typing always brings it back to full.</span>
+      </label>
     </details>
 
     <details class="group">

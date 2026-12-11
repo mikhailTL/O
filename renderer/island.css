@@ -22,7 +22,17 @@
   --seg-x: 0px; --seg-y: 0px; --seg-w: 300px; /* the input segment (clusterLayout) */
   --seg-max: 420px;
   --seg-h: 36px;
+  /* presence: 1 = bold and glowy … 0.1 = a ghost that blends into the bar. --p is what the glass reads; it
+     snaps to 1 while the pointer is on the Island or the person is typing, whatever the setting. */
+  --presence: 1;
+  --p: var(--presence);
 }
+body.typing, body.hover { --p: 1; }
+/* the glass, its rim light, the ring and the text all scale with presence */
+.ol-goo { opacity: calc(var(--ol-glass-alpha) * var(--p)) !important; }
+#island, #seg, #expand, #panic, .chip, #card { --ol-glow: 0 0 0 1px rgba(255, 255, 255, calc(0.08 * var(--p))), 0 0 28px rgba(255, 255, 255, calc(0.10 * var(--p))); }
+#island .island-row, #seg, #expand, #panic { opacity: calc(0.18 + 0.82 * var(--p)); }
+#island .rim { opacity: calc(var(--p) * var(--p)); }
 
 html, body {
   margin: 0;
@@ -193,6 +203,32 @@ body:is(.cluster, .card, .pill).hover #expand, body:is(.cluster, .card).typing #
 body.mb #expand { top: calc(var(--top) + var(--island-h) / 2 - 11px); }
 @media (hover: hover) { #expand:hover { color: var(--ol-text); } }
 #expand:active { transform: scale(0.92); }
+
+/* ------------------------------------------------------------------ discreet mode: the circle only, hugging
+   the menu bar / taskbar, with the emergency × to its right. No segment, no chips, no cards, no text. */
+#panic {
+  position: absolute;
+  top: calc(var(--top) + var(--island-h) / 2 - 9px + var(--drop));
+  left: calc(var(--cx) + var(--cdx) + var(--w) * 0.5px + 6px);
+  width: 18px; height: 18px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--ol-text-2);
+  background: var(--ol-glass);
+  border: 1px solid var(--ol-line);
+  box-shadow: var(--ol-highlight);
+  transition: color var(--ol-hover) linear, transform 160ms var(--ol-ease-out);
+}
+#panic[hidden] { display: none; }
+#panic svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+body.mb #panic { top: calc(var(--top) + var(--island-h) / 2 - 9px); }
+@media (hover: hover) { #panic:hover { color: var(--ol-text); } }
+#panic:active { transform: scale(0.9); }
+body.discreet.dot #island .line, body.discreet.dot #island .meta { display: none; }
+body.discreet:not(.typing) #seg, body.discreet:not(.typing) .g-seg, body.discreet:not(.typing) #chips, body.discreet:not(.typing) #expand { display: none; }
+/* an approval or a finished task in discreet mode: a slow breath of the ring instead of a card */
+body.discreet.attention #island .ring-halo { animation: o-breathe 2.4s ease-in-out infinite; }
+@keyframes o-breathe { 0%, 100% { opacity: 0.35; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) { body.discreet.attention #island .ring-halo { animation: none; opacity: 0.8; } }
 
 /* ------------------------------------------------------------------ the input segment: one short capsule
    beside the circle. It is drawn at its typing width and clipped to its rest width: the growth is a clip-path

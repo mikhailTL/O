@@ -85,6 +85,11 @@ test('adapt: state → mode: full/typing/card win; approval → card; near → c
   assert.equal(A.decideMode({ approvalPending: true, taskRunning: true }).mode, 'card');
   assert.equal(A.decideMode({ cursorDist: 10, taskRunning: true }).mode, 'cluster');
   assert.equal(A.decideMode({ taskRunning: true, cursorDist: 999 }).mode, 'cluster'); // work in flight keeps the chips up
+  // discreet: the circle only, whatever is going on; typing and the dashboard still win
+  assert.equal(A.decideMode({ discreet: true, taskRunning: true, hasChips: true, hover: true }).mode, 'dot');
+  assert.equal(A.decideMode({ discreet: true, approvalPending: true }).mode, 'dot');
+  assert.equal(A.decideMode({ discreet: true, focused: true }).mode, 'cluster');
+  assert.equal(A.decideMode({ discreet: true, fullOpen: true }).mode, 'full');
   assert.equal(A.decideMode({ hasChips: true, cursorDist: 999 }).mode, 'cluster');
   assert.equal(A.decideMode({ hasStatus: true, cursorDist: 999 }).mode, 'pill');
   assert.equal(A.decideMode({ hasStatus: true, cursorDist: 999 }).mode, 'pill');

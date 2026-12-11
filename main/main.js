@@ -414,7 +414,9 @@ function computeIslandLayout() {
   // O_ISLAND_NOTCH=1|0 forces the notch layout on or off (Electron exposes no notch inset to detect it with).
   const env = process.env.O_ISLAND_NOTCH;
   const forceNotch = env === '1' ? true : env === '0' ? false : undefined;
-  return IslandGeom.layout({ platform: process.platform, display: screen.getPrimaryDisplay(), position: islandEdge || s.islandPosition, notchWidth: s.islandNotchWidth, menuSafeLeft: s.islandMenuSafeLeft, menuSafeRight: s.islandMenuSafeRight, forceNotch });
+  // Discreet mode hugs the system bar: the menu bar on a Mac, the taskbar (bottom) elsewhere.
+  const position = s.discreet ? (process.platform === 'darwin' ? 'menubar' : 'bottom') : (islandEdge || s.islandPosition);
+  return IslandGeom.layout({ platform: process.platform, display: screen.getPrimaryDisplay(), position, notchWidth: s.islandNotchWidth, menuSafeLeft: s.islandMenuSafeLeft, menuSafeRight: s.islandMenuSafeRight, forceNotch });
 }
 
 function currentIslandLayout() {
@@ -723,7 +725,7 @@ function applyAdapt(why) {
   const now = Date.now();
   if (uiRequest && uiRequest.until < now) uiRequest = null;
   const ctx = {
-    lock: islandLock, focused: commandBarOpen, fullOpen: panelVisible(), cardOpen: islandCardOpen,
+    lock: islandLock, discreet: !!(settings && settings.get().discreet), focused: commandBarOpen, fullOpen: panelVisible(), cardOpen: islandCardOpen,
     approvalPending: pendingPerms.size > 0 || !!(goals && goals.pendingCards && goals.pendingCards().length),
     taskRunning: !!(tasks && tasks.running().length), hasStatus: islandHasStatus(),
     hasChips: !!(tasks && tasks.list().some((t) => t.status === 'running' || t.status === 'queued' || (t.endedAt && Date.now() - t.endedAt < 10 * 60 * 1000))),
@@ -787,7 +789,7 @@ function uiDock(edge, offset, source) {
 
 function setIslandLock(lock) {
   islandLock = Adapt.LOCKS.includes(lock) ? lock : 'auto';
-  sendToIsland({ type: 'island-prefs', lock: islandLock });
+  sendIslandPrefs();
   uiRequest = null;
   lastAdaptKey = '';
   applyAdapt('lock');
@@ -988,7 +990,8 @@ function syncNotify() {
   const away = isAway(); // away: no cards slide in (approvals still do, so ask mode keeps working)
   const cards = away ? [] : [...taskCards.values()];
   const checkpoints = goals && !away ? goals.pendingCards() : [];
-  const want = (list.length > 0 || cards.length > 0 || checkpoints.length > 0) && !panelVisible();
+  const discreet = !!(settings && settings.get().discreet); // discreet: nothing slides in; the O circle pulses instead
+  const want = !discreet && (list.length > 0 || cards.length > 0 || checkpoints.length > 0) && !panelVisible();
   if (!want) {
     if (notifyWin && !notifyWin.isDestroyed()) {
       notifyWin.webContents.send('notify:perms', []);
@@ -1051,6 +1054,28 @@ function islandPositionMenu() {
     ['hidden', 'Hidden (the shortcut still opens the bar)'],
   ];
   return items.map(([value, label]) => ({ label, type: 'radio', checked: cur === value, click: () => setIslandPosition(value) }));
+}
+
+/** Hide every O window at once (the Island's emergency ×). Nothing is stopped; summon/tray shows O again. */
+function panicHide() {
+  try { closeCommandBar({ notify: false }); } catch (_) {}
+  for (const w of [islandWin, panelWin, notifyWin]) { try { if (w && !w.isDestroyed() && w.isVisible()) w.hide(); } catch (_) {} }
+  try { logApp('ui', 'Island hidden with the emergency ×'); } catch (_) {}
+  try { rebuildTrayMenu(); } catch (_) {}
+}
+
+/** Discreet mode and presence, from the Island menu or Settings. */
+function setDiscreet(on) {
+  if (applySettingsRef) applySettingsRef({ discreet: !!on }); else settings.set({ discreet: !!on });
+}
+function setPresence(v) {
+  const presence = Math.min(1, Math.max(0.1, Number(v) || 1));
+  if (applySettingsRef) applySettingsRef({ presence }); else settings.set({ presence });
+}
+let applySettingsRef = null;
+function sendIslandPrefs() {
+  const s = settings.get();
+  sendToIsland({ type: 'island-prefs', lock: islandLock, discreet: !!s.discreet, presence: Number(s.presence) || 1 });
 }
 
 function toggleIsland() {
@@ -1572,6 +1597,9 @@ function registerIpc() {
     applyAdapt('prefs');
     rebuildTrayMenu();
   });
+  // Emergency ×: every O window disappears this instant. Tasks keep running; the summon shortcut or the tray
+  // brings O back.
+  ipcMain.on('island:panic', () => panicHide());
   ipcMain.handle('ui:morph', (_e, mode, reason) => uiMorph(mode, reason, 'ipc'));
   ipcMain.handle('ui:dock', (_e, edge, offset) => uiDock(edge, offset, 'ipc'));
   ipcMain.on('panel:toggle', togglePanel);
@@ -1588,6 +1616,12 @@ function registerIpc() {
         { label: 'Dot', type: 'radio', checked: islandLock === 'dot', click: () => setIslandLock('dot') },
         { label: 'Pill', type: 'radio', checked: islandLock === 'pill', click: () => setIslandLock('pill') },
         { label: 'Cluster (circle + input)', type: 'radio', checked: islandLock === 'cluster', click: () => setIslandLock('cluster') },
+        { type: 'separator' },
+        { label: 'Discreet (circle only, hugs the bar, nothing pops up)', type: 'checkbox', checked: !!settings.get().discreet, click: (mi) => setDiscreet(mi.checked) },
+        { label: 'Presence', submenu: [
+          ['Bold', 1], ['Normal', 0.75], ['Subtle', 0.45], ['Ghost', 0.15],
+        ].map(([label, v]) => ({ label, type: 'radio', checked: Math.abs((Number(settings.get().presence) || 1) - v) < 0.06, click: () => setPresence(v) })) },
+        { label: 'Hide O now (×)', click: () => panicHide() },
       ] },
       { label: 'Full dashboard', accelerator: 'CommandOrControl+Shift+Space', click: () => showPanel() },
       { label: 'Position', submenu: islandPositionMenu() },
@@ -1773,6 +1807,7 @@ function registerIpc() {
   ipcMain.handle('settings:set', (_e, partial) => applySettings(partial, null).settings);
   // `consented`: the one sensor key the confirmation sheet approved (ambient:enableSensor); a plain settings
   // write can turn sensors off but never on.
+  applySettingsRef = (partial) => applySettings(partial, null);
   function applySettings(partial, consented) {
     const before = settings.get();
     if (ambientMod) partial = ambientMod.consentFilter(before, partial, consented);
@@ -1787,6 +1822,16 @@ function registerIpc() {
     if (keys.length && actionLog) {
       // Keys only: tokens never reach the log.
       try { actionLog.record({ kind: 'settings', summary: 'Settings changed: ' + keys.join(', '), detail: { keys } }); } catch (_) {}
+    }
+    if (keys.includes('discreet') || keys.includes('presence')) {
+      // Discreet moves the Island to the system bar and changes what may pop up; presence restyles it.
+      islandL = null; lastAdaptKey = '';
+      try { placeIslandWindow(); } catch (_) {}
+      sendIslandPrefs();
+      try { sendToIsland({ type: 'island-layout', layout: currentIslandLayout() }); } catch (_) {}
+      try { syncNotify(); } catch (_) {}
+      applyAdapt('discreet');
+      rebuildTrayMenu();
     }
     if (engine && keys.some((k) => ENGINE_KEYS.includes(k))) {
       // Restarting the engine mid-task used to kill every running task's bridge ("Lost contact with the
