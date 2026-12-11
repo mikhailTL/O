@@ -144,12 +144,14 @@
     metaEl.textContent = s.meta || '';
     if (key === lastKey) return;
     lastKey = key;
-    let html = lineHtml(s.k, clip(s.v, 80));
+    // A Glance answer is the line: no "Glance ·" in front of it (next to the notch every pixel is the answer's).
+    const glance = s.k === 'Glance' && !!s.v;
+    let html = glance ? lineHtml(clip(s.v, 80), '') : lineHtml(s.k, clip(s.v, 80));
     measure.innerHTML = html;
-    lastText = { textW: Math.min(330, measure.offsetWidth), meta: !!s.meta };
+    lastText = { textW: Math.min(330, measure.offsetWidth), meta: !!s.meta, glance };
     lastTone = s.tone;
     let w = effectiveWidth();
-    if (LY.mode === 'notch' && s.v && mode === 'pill') {
+    if (LY.mode === 'notch' && s.v && mode === 'pill' && !glance) {
       measure.innerHTML = lineHtml(s.k, '');
       const kW = measure.offsetWidth;
       if (lineRoom(w) - kW < 56) { html = lineHtml(s.k, ''); lastText.textW = kW; w = effectiveWidth(); }
@@ -180,7 +182,9 @@
       const inset = Math.round(LY.ih * 0.42);
       const left = inset + SZ.ring + (meta ? SZ.gap + 44 : 0) + inset;
       const right = 8 + Math.min(textW, 240) + inset;
-      const wing = LY.ringOnly ? G.C.RING_ONLY_WING : Math.max(G.C.RING_ONLY_WING, Math.min(LY.maxWing, Math.max(left, right)));
+      // a Glance answer may borrow more of the bar for its few seconds (LY.glanceWing) than a status line does
+      const cap = lastText.glance ? Math.max(LY.maxWing, LY.glanceWing || 0) : LY.maxWing;
+      const wing = LY.ringOnly ? G.C.RING_ONLY_WING : Math.max(G.C.RING_ONLY_WING, Math.min(cap, Math.max(left, right)));
       return LY.notchW + 2 * wing;
     }
     if (LY.ringOnly) return LY.maxW;

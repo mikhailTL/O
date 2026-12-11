@@ -38,6 +38,8 @@
     MIN_W: 220,
     NOTCH_W: 185,     // typical notch width in points (MacBook Pro 14/16, MacBook Air 13/15)
     MAX_WING: 160,
+    GLANCE_WING: 260, // notch: the widest wing a Glance answer may take
+    GLANCE_SAFE: 400, // notch: what a Glance answer still leaves free at each end of the bar
     RING_ONLY_BELOW: 120, // below this width (or a wing below RING_ONLY_WING) only the ring shows
     RING_ONLY_WING: 52,
     FADE_NEAR: 40,    // proximity fade: px around the capsule
@@ -112,6 +114,9 @@
         L.maxW = L.notchW + 2 * Math.max(L.maxWing, C.RING_ONLY_WING);
         L.minW = L.notchW + 2 * C.RING_ONLY_WING;
         L.ringOnly = L.maxWing < C.RING_ONLY_WING;
+        // A Glance answer sits in the bar for a few seconds and may reach further toward the menus/status items
+        // than a status line (the capsule only catches clicks on itself, the rest of the bar stays live).
+        L.glanceWing = Math.max(L.maxWing, Math.min(C.GLANCE_WING, Math.floor((bounds.width - 2 * C.GLANCE_SAFE - L.notchW) / 2)));
         // One window for both states (never resized on open/close, so nothing can jump): it spans the menu-bar
         // strip (capsule, at L.top) and the EXP_H drop region below it (the opened bar). Centred on the notch.
         L.compact = { x: r(bounds.x + bounds.width / 2 - C.EXP_W / 2), y: bounds.y, width: C.EXP_W, height: mb + C.EXP_H };
