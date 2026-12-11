@@ -50,6 +50,7 @@
     const c = ctx || {};
     const out = (mode, reason) => ({ mode, opacity: 1, clickThrough: false, reason });
     // What the user did on purpose always wins.
+    if (c.collapsed) return out('dot', 'collapsed to the dot');
     if (c.fullOpen) return out('full', 'dashboard open');
     if (c.focused) return out('cluster', 'typing');
     // Discreet: the O circle and nothing else, whatever is going on; a click is the only way in.

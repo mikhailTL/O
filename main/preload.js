@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('o', {
   islandCard: (v) => ipcRenderer.send('island:card', !!v), // a chip's card is open (the user opened it)
   islandPrefs: (p) => ipcRenderer.send('island:prefs', p && typeof p === 'object' ? { lock: String(p.lock || 'auto') } : {}),
   panic: () => ipcRenderer.send('island:panic'),
+  uncollapse: () => ipcRenderer.send('island:uncollapse'),
   uiMorph: (mode, reason) => ipcRenderer.invoke('ui:morph', String(mode || ''), String(reason || '')),
   uiDock: (edge, offset) => ipcRenderer.invoke('ui:dock', String(edge || ''), Number(offset) || 0),
 

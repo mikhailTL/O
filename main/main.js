@@ -725,7 +725,7 @@ function applyAdapt(why) {
   const now = Date.now();
   if (uiRequest && uiRequest.until < now) uiRequest = null;
   const ctx = {
-    lock: islandLock, discreet: !!(settings && settings.get().discreet), focused: commandBarOpen, fullOpen: panelVisible(), cardOpen: islandCardOpen,
+    lock: islandLock, discreet: !!(settings && settings.get().discreet), collapsed: islandCollapsed, focused: commandBarOpen, fullOpen: panelVisible(), cardOpen: islandCardOpen,
     approvalPending: pendingPerms.size > 0 || !!(goals && goals.pendingCards && goals.pendingCards().length),
     taskRunning: !!(tasks && tasks.running().length), hasStatus: islandHasStatus(),
     hasChips: !!(tasks && tasks.list().some((t) => t.status === 'running' || t.status === 'queued' || (t.endedAt && Date.now() - t.endedAt < 10 * 60 * 1000))),
@@ -848,6 +848,7 @@ function islandReserve(wa, x0, x1) {
 }
 
 function toggleCommandBar() {
+  if (islandCollapsed) { uncollapseIsland('summon'); openCommandBar({ notify: true }); return; }
   if (commandBarOpen) closeCommandBar({ notify: true }); else openCommandBar({ notify: true });
 }
 
@@ -1057,10 +1058,31 @@ function islandPositionMenu() {
 }
 
 /** Hide every O window at once (the Island's emergency ×). Nothing is stopped; summon/tray shows O again. */
+let islandCollapsed = false; // the ×: everything gone but one small white dot by the notch; a tap on it brings O back
 function panicHide() {
   try { closeCommandBar({ notify: false }); } catch (_) {}
+  for (const w of [panelWin, notifyWin]) { try { if (w && !w.isDestroyed() && w.isVisible()) w.hide(); } catch (_) {} }
+  islandCollapsed = true;
+  sendToIsland({ type: 'island-collapse', on: true });
+  lastAdaptKey = '';
+  applyAdapt('collapse');
+  try { logApp('ui', 'Island collapsed to the dot (×)'); } catch (_) {}
+  try { rebuildTrayMenu(); } catch (_) {}
+}
+function uncollapseIsland(reason) {
+  if (!islandCollapsed) return;
+  islandCollapsed = false;
+  sendToIsland({ type: 'island-collapse', on: false });
+  lastAdaptKey = '';
+  applyAdapt(reason || 'uncollapse');
+  try { if (islandWin && !islandWin.isDestroyed() && !islandWin.isVisible()) islandWin.showInactive(); } catch (_) {}
+  try { rebuildTrayMenu(); } catch (_) {}
+}
+/** Hide every O window outright (tray menu); summon/tray brings O back. */
+function hideAllWindows() {
+  try { closeCommandBar({ notify: false }); } catch (_) {}
   for (const w of [islandWin, panelWin, notifyWin]) { try { if (w && !w.isDestroyed() && w.isVisible()) w.hide(); } catch (_) {} }
-  try { logApp('ui', 'Island hidden with the emergency ×'); } catch (_) {}
+  try { logApp('ui', 'All O windows hidden'); } catch (_) {}
   try { rebuildTrayMenu(); } catch (_) {}
 }
 
@@ -1600,6 +1622,7 @@ function registerIpc() {
   // Emergency ×: every O window disappears this instant. Tasks keep running; the summon shortcut or the tray
   // brings O back.
   ipcMain.on('island:panic', () => panicHide());
+  ipcMain.on('island:uncollapse', () => uncollapseIsland('dot tapped'));
   ipcMain.handle('ui:morph', (_e, mode, reason) => uiMorph(mode, reason, 'ipc'));
   ipcMain.handle('ui:dock', (_e, edge, offset) => uiDock(edge, offset, 'ipc'));
   ipcMain.on('panel:toggle', togglePanel);
@@ -1621,7 +1644,8 @@ function registerIpc() {
         { label: 'Presence', submenu: [
           ['Bold', 1], ['Normal', 0.75], ['Subtle', 0.45], ['Ghost', 0.15],
         ].map(([label, v]) => ({ label, type: 'radio', checked: Math.abs((Number(settings.get().presence) || 1) - v) < 0.06, click: () => setPresence(v) })) },
-        { label: 'Hide O now (×)', click: () => panicHide() },
+        { label: 'Collapse to the dot (×)', click: () => panicHide() },
+        { label: 'Hide O completely (shortcut or tray brings it back)', click: () => hideAllWindows() },
       ] },
       { label: 'Full dashboard', accelerator: 'CommandOrControl+Shift+Space', click: () => showPanel() },
       { label: 'Position', submenu: islandPositionMenu() },

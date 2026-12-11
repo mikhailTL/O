@@ -49,6 +49,7 @@
   let typing = false;    // the input has keyboard focus (main: commandBarOpen)
   let hovering = false;
   let discreet = false;  // discreet mode: circle only, hugging the system bar, with the emergency ×
+  let collapsed = false; // after the ×: only the small white dot by the notch
   let openKey = null;    // the chip whose card is open
   let cardH = 0;
   let cardTimer = null;  // a finished task's card closes itself (A3): 20 s, unless the pointer is on it
@@ -221,6 +222,13 @@
     const cdx = on ? lay.cdx : 0;
     let x0 = r.x + cdx, y0 = r.y, x1 = r.x + cdx + r.width, y1 = r.y + r.height;
     const add = (x, y, w, h) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h); };
+    if (collapsed) {
+      const dx = dotX(); const r2 = { x: dx - 10, y: r.y + r.height / 2 - 10, width: 20, height: 20 };
+      const shape2 = { x: Math.max(0, Math.floor(r2.x)), y: Math.max(0, Math.floor(r2.y)), width: 20, height: 20, attention: false };
+      const key2 = JSON.stringify(shape2);
+      if (key2 !== lastShapeKey) { lastShapeKey = key2; bridge.setIslandShape(shape2); }
+      return;
+    }
     if (discreet && panicBtn && !panicBtn.hidden) add(r.x + cdx + r.width + 6, r.y + (r.height - 18) / 2, 18, 18); // the emergency ×
     if (on && lay.seg) {
       const drop = G.barDrop(LY);
@@ -704,6 +712,9 @@
         savePrefs({ lock: ev.lock || prefs.lock || 'auto' });
         applyDiscreet(ev);
         break;
+      case 'island-collapse':
+        applyCollapse(!!ev.on);
+        break;
       default:
         break;
     }
@@ -722,6 +733,28 @@
     setIslandWidth(effectiveWidth());
     syncChips();
     reportShape();
+  }
+  // ------------------------------------------------------------ collapsed: the dot by the notch
+  const dotBtn = document.getElementById('dot');
+  function dotX() {
+    // notch: just right of the notch's edge; menu bar / float: the capsule's centre
+    const cx = parseFloat(getComputedStyle(root).getPropertyValue('--cx')) || (window.innerWidth / 2);
+    return LY.mode === 'notch' ? cx + LY.notchW / 2 + 10 : cx;
+  }
+  function applyCollapse(on) {
+    collapsed = on;
+    body.classList.toggle('collapsed', on);
+    if (dotBtn) { dotBtn.hidden = !on; dotBtn.tabIndex = on ? 0 : -1; root.style.setProperty('--dot-x', dotX() + 'px'); }
+    if (on) { if (openKey) closeCard(); if (typing) blurInput(); }
+    lastKey = ''; lastShapeKey = '';
+    renderIsland();
+    syncChips();
+    reportShape();
+  }
+  if (dotBtn) {
+    const back = (e) => { e.stopPropagation(); if (typeof bridge.uncollapse === 'function') bridge.uncollapse(); };
+    dotBtn.addEventListener('click', back);
+    dotBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); back(e); } });
   }
   if (panicBtn) {
     panicBtn.addEventListener('click', (e) => { e.stopPropagation(); if (typeof bridge.panic === 'function') bridge.panic(); });
@@ -789,7 +822,7 @@
   }
   window.addEventListener('mousemove', (e) => {
     const t = e.target;
-    const solid = t !== stage && t !== chipsEl && t !== document.body && t !== document.documentElement && !!t.closest && !!t.closest('#island, #seg, #expand, #panic, .chip, #card');
+    const solid = t !== stage && t !== chipsEl && t !== document.body && t !== document.documentElement && !!t.closest && !!t.closest('#island, #seg, #expand, #panic, #dot, .chip, #card');
     setIgnore(!solid);
     setHover(solid);
   });

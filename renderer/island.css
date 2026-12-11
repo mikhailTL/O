@@ -230,6 +230,25 @@ body.discreet.attention #island .ring-halo { animation: o-breathe 2.4s ease-in-o
 @keyframes o-breathe { 0%, 100% { opacity: 0.35; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.35); } }
 @media (prefers-reduced-motion: reduce) { body.discreet.attention #island .ring-halo { animation: none; opacity: 0.8; } }
 
+/* ------------------------------------------------------------------ collapsed: the small white dot by the
+   notch (or at the capsule's spot on other layouts). Nothing else is drawn. */
+#dot {
+  position: absolute;
+  top: calc(var(--top) + var(--island-h) / 2 - 4px);
+  left: calc(var(--dot-x) - 4px);
+  width: 8px; height: 8px; border-radius: 50%;
+  padding: 0; border: 0;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: transform 160ms var(--ol-ease-out), box-shadow 160ms linear;
+}
+#dot[hidden] { display: none; }
+@media (hover: hover) { #dot:hover { transform: scale(1.5); box-shadow: 0 0 10px rgba(255, 255, 255, 0.6); } }
+#dot:active { transform: scale(0.9); }
+body.collapsed #island, body.collapsed .ol-goo, body.collapsed #seg, body.collapsed .g-seg, body.collapsed #chips, body.collapsed #card, body.collapsed #expand, body.collapsed #panic { display: none !important; }
+:root { --dot-x: var(--cx); }
+
 /* ------------------------------------------------------------------ the input segment: one short capsule
    beside the circle. It is drawn at its typing width and clipped to its rest width: the growth is a clip-path
    morph (no animated width). The goo blob behind it joins it to the circle. */
