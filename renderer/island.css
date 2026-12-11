@@ -170,6 +170,13 @@ body.notch.ring-only .meta { display: none; }
   box-shadow: 0 0 9px 3px rgba(255, 255, 255, 0.28);
   opacity: 0.5;
 }
+/* A Glance answer takes the ring's place: the letter, number or word sits where the O was, nothing else. */
+.ring-answer { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); white-space: nowrap; font-weight: 600; font-size: max(11px, calc(var(--fs) - 1px)); line-height: 1; letter-spacing: -0.005em; color: var(--ol-text); text-shadow: 0 0 1px rgba(0, 0, 0, 0.6), 0 0 6px rgba(255, 255, 255, 0.45); }
+body.answer .ring { width: var(--answer-w, var(--ring)); }
+body.answer.notch .ring { left: calc(50% - var(--notch) / 2 - var(--answer-w, var(--ring)) - 6px); }
+body.answer .ring svg, body.answer .ring-halo { display: none; }
+body.answer .ring-answer { display: block; animation: o-swap 220ms var(--ol-ease-out) both; }
+body.answer .island-row .line, body.answer .island-row .meta { position: absolute; opacity: 0; pointer-events: none; }
 .ring.is-idle .ring-halo { animation: o-breathe 5.2s ease-in-out infinite; }
 @keyframes o-breathe { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 0.85; transform: scale(1.08); } }
 .ring.is-working .ring-base { opacity: 0.35; }

@@ -166,10 +166,32 @@
     island.setAttribute('aria-label', `${s.k}${s.v ? ', ' + s.v : ''}. Click to type a task`);
   }
 
+  // ------------------------------------------------------------ a Glance answer where the O was
+  // The letter, number or word replaces the ring glyph for a few seconds (the disc widens to fit it), then the
+  // ring comes back. A fresh glance or a click clears it early.
+  let answerW = 0;
+  let answerTimer = 0;
+  const ringAnswer = $('ringAnswer');
+  function showAnswer(text) {
+    clearTimeout(answerTimer);
+    text = String(text || '').replace(/\s+/g, ' ').trim();
+    if (text.length > 28) text = text.slice(0, 27).trimEnd() + '…';
+    if (!text || !ringAnswer) { answerW = 0; body.classList.remove('answer'); root.style.removeProperty('--answer-w'); setIslandWidth(effectiveWidth()); return; }
+    measure.innerHTML = `<span class="k">${esc(text)}</span>`;
+    answerW = Math.min(200, Math.max(SZ.ring, Math.ceil(measure.offsetWidth) + 6));
+    ringAnswer.textContent = text;
+    root.style.setProperty('--answer-w', `${answerW}px`);
+    body.classList.add('answer');
+    island.title = text;
+    setIslandWidth(effectiveWidth());
+    answerTimer = setTimeout(() => showAnswer(''), 14000);
+  }
+
   /** The ring alone: the caps overlap into a circle (notch: the notch plus the narrowest wings). */
   function dotWidth() {
-    if (LY.mode === 'notch') return LY.notchW + 2 * G.C.RING_ONLY_WING;
-    return LY.ih;
+    const extra = Math.max(0, answerW - SZ.ring); // a Glance answer in the ring's place widens the disc to fit it
+    if (LY.mode === 'notch') return LY.notchW + 2 * (G.C.RING_ONLY_WING + extra);
+    return LY.ih + extra;
   }
   /** The capsule width the mode wants: the circle in every mode but the pill. */
   function effectiveWidth() { return mode === 'pill' ? islandWidth() : dotWidth(); }
@@ -725,8 +747,8 @@
         applyCollapse(!!ev.on);
         break;
       case 'glance':
-        if (ev.state === 'looking') setFlash('Glance', 'Looking at your screen…', 'working', 60000);
-        else setFlash('Glance', ev.text || 'Nothing to add', 'idle', 14000);
+        if (ev.state === 'looking') { showAnswer(''); setFlash('Glance', 'Looking at your screen…', 'working', 60000); }
+        else { setFlash('Glance', ev.text || 'Nothing to add', 'idle', 14000); showAnswer(ev.text || 'Nothing to add'); }
         break;
       default:
         break;
