@@ -1670,6 +1670,7 @@ function registerIpc() {
         { label: 'Cluster (circle + input)', type: 'radio', checked: islandLock === 'cluster', click: () => setIslandLock('cluster') },
         { type: 'separator' },
         { label: 'Discreet (circle only, hugs the bar, nothing pops up)', type: 'checkbox', checked: !!settings.get().discreet, click: (mi) => setDiscreet(mi.checked) },
+        { label: 'Glance at my screen (answer replaces the O)', accelerator: 'CommandOrControl+Shift+G', click: () => startGlance() },
         { label: 'Presence', submenu: [
           ['Bold', 1], ['Normal', 0.75], ['Subtle', 0.45], ['Ghost', 0.15],
         ].map(([label, v]) => ({ label, type: 'radio', checked: Math.abs((Number(settings.get().presence) || 1) - v) < 0.06, click: () => setPresence(v) })) },
@@ -2154,6 +2155,7 @@ app.whenReady().then(() => {
   try {
     const r = shortcuts.registerSummon(globalShortcut, toggleCommandBar);
     try { globalShortcut.register('CommandOrControl+Shift+Space', togglePanel); } catch (_) {}
+    try { globalShortcut.register('CommandOrControl+Shift+G', () => startGlance()); } catch (_) {} // Glance from any mode
     if (process.platform === 'win32') {
       console.log(r.summon ? `[o] command bar shortcut: ${r.summon} (tried ${r.tried.join(', ')})` : `[o] no launcher shortcut free (tried ${r.tried.join(', ')}); Ctrl+Shift+O only`);
     }
