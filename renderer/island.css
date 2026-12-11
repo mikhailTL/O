@@ -210,16 +210,16 @@ body.mb #expand { top: calc(var(--top) + var(--island-h) / 2 - 11px); }
   position: absolute;
   top: calc(var(--top) + var(--island-h) / 2 - 9px + var(--drop));
   left: calc(var(--cx) + var(--cdx) + var(--w) * 0.5px + 6px);
-  width: 18px; height: 18px; border-radius: 50%;
+  width: 20px; height: 20px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  color: var(--ol-text-2);
+  color: var(--ol-text);
   background: var(--ol-glass);
-  border: 1px solid var(--ol-line);
+  border: 1px solid rgba(255, 255, 255, 0.35);
   box-shadow: var(--ol-highlight);
   transition: color var(--ol-hover) linear, transform 160ms var(--ol-ease-out);
 }
 #panic[hidden] { display: none; }
-#panic svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#panic svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; width: 11px; height: 11px; }
 body.mb #panic { top: calc(var(--top) + var(--island-h) / 2 - 9px); }
 @media (hover: hover) { #panic:hover { color: var(--ol-text); } }
 #panic:active { transform: scale(0.9); }
