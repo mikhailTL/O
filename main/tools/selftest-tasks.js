@@ -29,6 +29,7 @@ let passed = 0;
 function ok(cond, label) {
   if (cond) { passed++; console.log('ok   ' + label); } else { failures++; console.log('FAIL ' + label); }
 }
+const clip = (t, n) => String(t || '').slice(0, n);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 8000, step = 25) {
   const end = Date.now() + ms;
@@ -302,6 +303,28 @@ function makeManager(extra = {}) {
     ok(bad === 403, 'POST /schedule with a wrong token → 403');
     child.stdin.end();
     eng.close();
+    agent.dispose();
+  }
+
+  // ------------------------------------------------------------ a dropped API connection resumes, not fails
+  {
+    const marker = path.join(tmp, 'transient-once');
+    fs.writeFileSync(marker, '1');
+    process.env.FAKE_TRANSIENT_FILE = marker;
+    const { TRANSIENT_RETRIES } = require('../agent');
+    const saved = TRANSIENT_RETRIES.slice();
+    TRANSIENT_RETRIES.splice(0, TRANSIENT_RETRIES.length, 30, 30, 30); // the test need not wait seconds
+    const agent = new OAgent({ userDataDir: tmp, getSettings: () => settings, actionLog, taskId: 'transient' });
+    const evs = [];
+    agent.on('event', (e) => evs.push(e));
+    const before = readArgs().length;
+    const r = await agent.run('say hello');
+    const runs = readArgs().slice(before);
+    ok(r.ok === true && /You said: say hello|Continue the task/.test(r.result || ''), 'transient API error: the task still finishes (' + clip((r.result || ''), 40) + ')');
+    ok(runs.length === 2 && runs[1].resume === runs[0].sid, 'transient API error: one retry, resuming the same session');
+    ok(evs.some((e) => e.type === 'status' && /Connection dropped/.test(e.text)) && !evs.some((e) => e.type === 'error'), 'transient API error: a status line, no error event');
+    TRANSIENT_RETRIES.splice(0, TRANSIENT_RETRIES.length, ...saved);
+    delete process.env.FAKE_TRANSIENT_FILE;
     agent.dispose();
   }
 

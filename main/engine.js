@@ -10,6 +10,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
 const IS_WIN = process.platform === 'win32';
 const HEALTH_TIMEOUT_MS = 90000; // Windows: a cold venv (uiautomation, pyautogui, comtypes) can take well over 20 s to import
@@ -85,15 +86,69 @@ function resolvePython(setting, engineDir) {
   if (setting && String(setting).trim()) candidates.push({ cmd: String(setting).trim(), args: [] });
   const vp = venvPython(engineDir);
   if (vp && fs.existsSync(vp)) {
-    // a venv whose install failed half-way would exit instantly five times: check it can import the engine
+    // a venv whose install failed half-way would exit instantly five times: check it can import the engine.
+    // The first import of o_engine (langgraph, fastapi, ...) can take well over 15 s on a cold Mac, which used
+    // to fail this check and leave O with "python not found" although everything was installed: the check now
+    // waits 90 s and remembers a success in .venv/.o-ok (keyed by pyproject.toml's mtime) so it runs once.
     let imports = false;
-    try { imports = spawnSync(vp, ['-c', 'import o_engine'], { timeout: 15000, windowsHide: true, env: childEnv() }).status === 0; } catch (_) { imports = false; }
+    const key = (() => { try { return String(fs.statSync(path.join(engineDir, 'pyproject.toml')).mtimeMs); } catch (_) { return '0'; } })();
+    try { imports = fs.readFileSync(path.join(engineDir, '.venv', '.o-ok'), 'utf8').trim() === key; } catch (_) { imports = false; }
+    if (!imports) {
+      try { imports = spawnSync(vp, ['-c', 'import o_engine'], { timeout: 90000, windowsHide: true, env: childEnv() }).status === 0; } catch (_) { imports = false; }
+      if (imports) { try { fs.writeFileSync(path.join(engineDir, '.venv', '.o-ok'), key); } catch (_) {} }
+    }
     if (imports) candidates.push({ cmd: vp, args: [] });
   }
   if (IS_WIN) candidates.push({ cmd: 'py', args: ['-3'] });
+  // explicit versions first: on a Mac `python3` is often the 3.9 that ships with the developer tools
+  for (const v of ['3.13', '3.12', '3.11', '3.10']) candidates.push({ cmd: 'python' + v, args: [] });
+  for (const p of managedPythons()) candidates.push({ cmd: p, args: [] });
   candidates.push({ cmd: 'python3', args: [] }, { cmd: 'python', args: [] });
   for (const c of candidates) if (pythonWorks(c.cmd, c.args)) return c;
   return null;
+}
+
+/** Pythons that installers put outside PATH: uv, pyenv, python.org frameworks, Homebrew kegs. */
+function managedPythons() {
+  const h = os.homedir();
+  const out = [];
+  const add = (p) => { try { if (fs.statSync(p).isFile()) out.push(p); } catch (_) {} };
+  const listDirs = (d) => { try { return fs.readdirSync(d).map((n) => path.join(d, n)); } catch (_) { return []; } };
+  if (IS_WIN) {
+    for (const d of listDirs(path.join(process.env.LOCALAPPDATA || path.join(h, 'AppData', 'Local'), 'Programs', 'Python'))) add(path.join(d, 'python.exe'));
+    for (const d of listDirs(path.join(process.env.APPDATA || path.join(h, 'AppData', 'Roaming'), 'uv', 'python'))) add(path.join(d, 'python.exe'));
+    return out;
+  }
+  for (const d of listDirs(path.join(h, '.local', 'share', 'uv', 'python')).sort().reverse()) add(path.join(d, 'bin', 'python3'));
+  for (const d of listDirs(path.join(h, '.pyenv', 'versions')).sort().reverse()) add(path.join(d, 'bin', 'python3'));
+  for (const d of listDirs('/Library/Frameworks/Python.framework/Versions').sort().reverse()) add(path.join(d, 'bin', 'python3'));
+  for (const d of listDirs('/opt/homebrew/opt').filter((x) => /python@3\.1\d$/.test(x)).sort().reverse()) add(path.join(d, 'bin', 'python3'));
+  for (const d of listDirs('/usr/local/opt').filter((x) => /python@3\.1\d$/.test(x)).sort().reverse()) add(path.join(d, 'bin', 'python3'));
+  return out;
+}
+
+/**
+ * Install a Python 3.12 the quiet way when none is usable: `uv python install` if uv is on the path, else
+ * Homebrew on a Mac. Returns what was used, or null. Never installs anything when a manager is not there already.
+ */
+function bootstrapPython(log) {
+  const { spawn } = require('child_process');
+  const run = (cmd, args) => new Promise((resolve) => {
+    let child;
+    try { child = spawn(cmd, args, { env: childEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (_) { return resolve(false); }
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    const t = setTimeout(() => { try { child.kill(); } catch (_) {} }, 6 * 60 * 1000);
+    child.on('close', (code) => { clearTimeout(t); log(`engine: ${cmd} ${args.join(' ')} → ${code}${code ? ': ' + out.trim().split(/\r?\n/).pop() : ''}`); resolve(code === 0); });
+    child.on('error', () => { clearTimeout(t); resolve(false); });
+  });
+  const has = (cmd) => { try { return spawnSync(IS_WIN ? 'where' : 'which', [cmd], { env: childEnv(), windowsHide: true, timeout: 5000 }).status === 0; } catch (_) { return false; } };
+  return (async () => {
+    if (has('uv')) { log('engine: no Python 3.10+ found, installing 3.12 with uv'); if (await run('uv', ['python', 'install', '3.12'])) return 'uv'; }
+    if (!IS_WIN && has('brew')) { log('engine: no Python 3.10+ found, installing python@3.12 with Homebrew'); if (await run('brew', ['install', 'python@3.12'])) return 'brew'; }
+    return null;
+  })();
 }
 
 /** O_PROXY_URL / O_PROXY_TOKEN / O_FAST_MODEL for the engine, from the same settings main/proxy.js reads. */
@@ -220,6 +275,12 @@ class EngineProcess extends EventEmitter {
     this._starting = true;
     try {
       this.python = this.python || resolvePython((this.getSettings() || {}).enginePython, this.engineDir);
+      if (!this.python && !this._bootstrapped) {
+        // No usable Python anywhere: install one with uv or Homebrew (once per run) instead of sitting dead.
+        this._bootstrapped = true;
+        const how = await bootstrapPython((m) => this._log(m));
+        if (how) this.python = resolvePython((this.getSettings() || {}).enginePython, this.engineDir);
+      }
       if (!this.python) {
         this.lastError = 'python 3.10+ not found (set enginePython in Settings)';
         this._log(`engine: ${this.lastError}`);
@@ -267,7 +328,10 @@ class EngineProcess extends EventEmitter {
         this.ready = false;
         this._stopHealthPoll();
         if (this._disposed) return;
-        this.lastError = `engine exited (code ${code}, signal ${signal})`;
+        const tail = this.stderr.slice(-30).join('\n');
+        const missing = /No module named|ModuleNotFoundError|ImportError/.test(tail);
+        this.lastError = `engine exited (code ${code}, signal ${signal})${missing ? ': o_engine or a dependency is not installed' : ''}`;
+        if (missing && !wasReady) this.emit('dead', { error: this.lastError });
         // A non-zero exit before it was ever ready: the interpreter is suspect (a venv whose packages failed
         // to install) — resolve Python again next time so the next candidate gets a turn.
         if (!wasReady && code !== 0) this.python = null;

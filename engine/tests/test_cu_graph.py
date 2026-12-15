@@ -1035,3 +1035,40 @@ def test_cudeps_comparative_reaches_best_of_n(tmp_data_dir):
     h.deps.comparative = True
     run_cu_job(h.graph, GOAL, APP, "cu-cmp", candidates=2)
     assert StubBestOfN.seen_comparative == [True]
+
+
+# ------------------------------------------------------------------ heal survives a malformed replan (Mac log, Dec 2026)
+
+def test_heal_retries_a_malformed_replan_once_with_the_rejection_in_the_reason(tmp_data_dir):
+    """Real run: the planner's replacement step failed schema validation and the whole job aborted in heal with a
+    traceback. Now the planner is asked once more, told what was wrong, and the job goes on."""
+    from o_engine.schema import SchemaViolation
+    h = make(tmp_data_dir)
+    StubRunner.fail_texts = {"42"}
+    original = h.planner.replan_step
+    seen = []
+
+    def flaky(script, index, reason, tree_summary):
+        seen.append(reason)
+        if len(seen) == 1:
+            raise SchemaViolation("step.text must be a string")
+        return original(script, index, reason, tree_summary)
+
+    h.planner.replan_step = flaky
+    state = run_cu_job(h.graph, GOAL, APP, "cu-heal-retry")
+    assert state["ok"] is True and state["attempt"] == 1
+    assert len(seen) == 2 and "rejected" in seen[1] and "step.text" in seen[1]
+
+
+def test_heal_that_cannot_replan_reports_a_clean_failure_not_a_traceback(tmp_data_dir):
+    from o_engine.schema import SchemaViolation
+    h = make(tmp_data_dir, max_heals=3)
+    StubRunner.fail_texts = {"42"}
+    h.planner.replan_step = lambda *a, **k: (_ for _ in ()).throw(SchemaViolation("garbage"))
+    state = run_cu_job(h.graph, GOAL, APP, "cu-heal-dead")
+    assert state["ok"] is False and state["done"] is True
+    assert "could not heal step 2" in str(state["error"]) and "SchemaViolation" in str(state["error"])
+    assert "Traceback" not in str(state["error"])
+    assert state["phase"] == "report", "the job reaches report through judge, not an exception"
+    ph = phases(h.log, "cu-heal-dead")
+    assert ph[-1] == "report" and "heal" in ph

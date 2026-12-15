@@ -80,7 +80,7 @@ def _entries(log):
 # ------------------------------------------------------------------ schema
 
 def test_probe_ops_are_read_only_only():
-    assert set(PROBE_OPS) == {"tree", "screenshot", "ls", "read_file", "which"}
+    assert set(PROBE_OPS) == {"tree", "screenshot", "ls", "read_file", "which", "app", "tabs"}
     for op in PROBE_OPS:
         Probe(op=op, arg="x")
 
@@ -124,9 +124,9 @@ def test_infeasible_goal_records_no_actions_and_logs_note(backend, sandbox, log)
     assert "Text Editor" in user  # tree probe output
     assert "no-such-spreadsheet-app-xyz" in user  # which probe
     ops = [p.op for p in verdict.probes]
-    assert "tree" in ops and "which" in ops
-    which = next(p for p in verdict.probes if p.op == "which")
-    assert which.ok is False
+    assert "tree" in ops and "app" in ops
+    present = next(p for p in verdict.probes if p.op == "app")
+    assert present.ok is False
     notes = [e for e in _entries(log) if e["kind"] == "note"]
     assert len(notes) == 1
     assert notes[0]["detail"]["job_id"] == "job-1"
@@ -188,12 +188,13 @@ def test_probe_failures_do_not_raise(backend, log):
     assert verdict.feasible is True
     by_op = {p.op: p for p in verdict.probes}
     assert by_op["tree"].ok is False and "tree boom" in by_op["tree"].output
-    assert by_op["which"].ok is False and "sandbox" in by_op["which"].output
+    assert by_op["app"].ok is False and "not found" in by_op["app"].output
 
 
 def test_default_probes_and_check_feasibility_helper(backend, sandbox):
-    assert [p.op for p in default_probes("my-app")] == ["tree", "which"]
+    assert [p.op for p in default_probes("my-app")] == ["tree", "app"]
     assert default_probes("my-app")[1].arg == "my-app"
+    assert [p.op for p in default_probes("Google Chrome")] == ["tree", "app", "tabs"]
     none_verdict = check_feasibility(None, "goal", "app", "job-7")
     assert none_verdict.feasible is True and none_verdict.probes == ()
     gate = FeasibilityGate(StubModel(reply='{"feasible": false, "reason": "nope"}'), backend, sandbox)
@@ -242,8 +243,8 @@ def test_each_probe_is_logged_as_tool_and_result(backend, sandbox, log):
     entries = _entries(log)
     tools = [e for e in entries if e["kind"] == "tool"]
     results = [e for e in entries if e["kind"] == "result"]
-    assert [e["detail"]["op"] for e in tools] == ["tree", "which"]
-    assert [e["detail"]["op"] for e in results] == ["tree", "which"]
+    assert [e["detail"]["op"] for e in tools] == ["tree", "app"]
+    assert [e["detail"]["op"] for e in results] == ["tree", "app"]
     for e in tools + results:
         assert e["summary"].strip()
         assert e["detail"]["job_id"] == "job-x4"
@@ -267,3 +268,35 @@ def test_tree_probe_uses_the_shared_summarize_tree(backend, sandbox):
             return []
     v2 = FeasibilityGate(model, Empty(), sandbox, probes=(Probe(op="tree"),)).check("g", "app", "job-y")
     assert v2.probes[0].output == "(empty tree)"
+
+
+# ------------------------------------------------------------------ the app and tabs probes (Mac log, Dec 2026)
+
+def test_app_probe_reports_a_running_app_from_the_backend_not_the_shell(backend, tmp_path):
+    sandbox = RecordingSandbox(tmp_path)
+    """`which "Google Chrome"` always failed, so the gate judged Chrome "not installed or running" while it was the
+    user's main window. The app probe asks the backend (resolve_pid) and never the shell for a GUI app."""
+    backend.resolve_pid = lambda name: 4242 if name == "Google Chrome" else None
+    model = StubModel(reply='{"feasible": true, "reason": "ok"}')
+    gate = FeasibilityGate(model, backend, sandbox, probes=(Probe(op="app", arg="Google Chrome"),))
+    verdict = gate.check("click the Submit button", "Google Chrome", "job-app")
+    (res,) = verdict.probes
+    assert res.ok is True and "running (pid 4242)" in res.output
+    assert sandbox.calls == []
+    assert "NEVER evidence that the app is missing" in model.calls[0][0]
+
+
+def test_app_probe_not_found_is_explicit(backend, sandbox):
+    backend.resolve_pid = lambda name: None
+    gate = FeasibilityGate(StubModel(reply='{"feasible": true, "reason": "ok"}'), backend, sandbox, probes=(Probe(op="app", arg="Zzzz Nonexistent App"),))
+    (res,) = gate.check("g", "Zzzz Nonexistent App", "job-app2").probes
+    assert res.ok is False and "not found" in res.output
+
+
+def test_tabs_probe_outside_macos_is_an_honest_failure(backend, sandbox, monkeypatch):
+    import sys
+    if sys.platform == "darwin":
+        pytest.skip("macOS runs the real AppleScript")
+    gate = FeasibilityGate(StubModel(reply='{"feasible": true, "reason": "ok"}'), backend, sandbox, probes=(Probe(op="tabs", arg="Google Chrome"),))
+    (res,) = gate.check("g", "Google Chrome", "job-tabs").probes
+    assert res.ok is False and "macOS" in res.output

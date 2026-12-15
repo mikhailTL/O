@@ -157,6 +157,7 @@ class CUState(TypedDict, total=False):
     persisted: bool  # the current ``script`` is already a stored procedure version (replay or healed)
     requested_procedure_id: Optional[str]
     infeasible: bool
+    heal_failed: str | None
     memory: Any  # WorkingMemory
     milestones: Optional[list]  # milestone mode when not None
     milestone_index: int
@@ -987,7 +988,7 @@ def build_cu_graph(deps: CUDeps):
 
     def execute(state: CUState, config: RunnableConfig) -> dict:
         enter(state, "execute", config, cached=state.get("cached", False))
-        if state.get("infeasible"):
+        if state.get("infeasible") or state.get("heal_failed"):
             return {"phase": "execute", "steps": [], "run": None, "failed_index": None}
         script = state["script"]
         milestones = state.get("milestones")
@@ -1146,6 +1147,11 @@ def build_cu_graph(deps: CUDeps):
 
     def judge(state: CUState, config: RunnableConfig) -> dict:
         enter(state, "judge", config)
+        if state.get("heal_failed"):
+            verify = {"ok": False, "error": state.get("heal_failed"), "reason": state.get("heal_failed"), "source": "heal", "goal": False}
+            log.record("verify", f"{state['id']}: judge skipped (heal failed)", job_id=state["id"], **verify)
+            return {"phase": "judge", "verify": verify, "ok": False, "error": state.get("heal_failed"),
+                    "failed_index": None, "heal_reason": None}
         if state.get("infeasible"):
             verify = state.get("verify") or {"ok": False, "error": state.get("error"), "reason": state.get("error"),
                                              "source": "feasibility", "goal": False}
@@ -1206,7 +1212,7 @@ def build_cu_graph(deps: CUDeps):
     def route_after_judge(state: CUState) -> str:
         if state.get("ok"):
             return "ok"
-        if state.get("infeasible"):
+        if state.get("infeasible") or state.get("heal_failed"):
             return "exhausted"
         m = cu_meter.current()
         if m is not None and m.exhausted:
@@ -1224,12 +1230,34 @@ def build_cu_graph(deps: CUDeps):
         loop_evidence = list(run.get("loop_evidence") or []) if run.get("loop") else []
         # replan_step yields exactly one replacement Step; replace_step splices it into a revalidated script.
         # A loop break hands the planner the repeat evidence when it accepts ``loop_evidence``.
-        if loop_evidence and _accepts_kwarg(deps.planner.replan_step, "loop_evidence"):
-            step = deps.planner.replan_step(script, index, reason, tree_summary(0, app=state.get("app")), loop_evidence=loop_evidence)
-        else:
-            step = deps.planner.replan_step(script, index, reason, tree_summary(0, app=state.get("app")))
-        new_script = deps.planner.replace_step(script, index, step)
         attempt = int(state.get("attempt", 0)) + 1
+        # The planner's replacement can come back malformed (SchemaViolation) or not at all. Real run (Mac,
+        # Dec 2026): that exception used to abort the whole job in heal. Now: one retry that tells the planner
+        # what was wrong with its last reply; if that fails too the job reports a clean failure instead of a
+        # traceback, with the step and the reason that could not be healed.
+        last_err: Exception | None = None
+        new_script = None
+        for try_no in range(2):
+            try:
+                hint = reason if try_no == 0 else f"{reason} (your previous replacement step was rejected: {last_err}; reply with exactly one valid step)"
+                if loop_evidence and _accepts_kwarg(deps.planner.replan_step, "loop_evidence"):
+                    step = deps.planner.replan_step(script, index, hint, tree_summary(0, app=state.get("app")), loop_evidence=loop_evidence)
+                else:
+                    step = deps.planner.replan_step(script, index, hint, tree_summary(0, app=state.get("app")))
+                new_script = deps.planner.replace_step(script, index, step)
+                break
+            except cu_meter.ModelCallCapReached:
+                raise
+            except Exception as e:  # noqa: BLE001  (SchemaViolation, ValidationError, planner outage)
+                last_err = e
+                log.record("note", f"{state['id']}: heal replan failed ({type(e).__name__}: {str(e)[:160]})",
+                           job_id=state["id"], index=index, attempt=attempt, retry=try_no)
+        if new_script is None:
+            msg = f"could not heal step {index} ({reason[:200]}): planner gave no valid replacement ({type(last_err).__name__})"
+            log.record("remediate", f"{state['id']}: heal gave up on step {index} (attempt {attempt})",
+                       job_id=state["id"], index=index, reason=reason[:500], attempt=attempt, error=msg)
+            return {"phase": "heal", "attempt": attempt, "heal_failed": msg, "run": None, "failed_index": None,
+                    "cached": False, "ok": False, "error": msg}
         log.record("remediate", f"{state['id']}: healed step {index} (attempt {attempt})",
                    job_id=state["id"], index=index, reason=reason[:500], attempt=attempt,
                    loop=bool(loop_evidence), loop_evidence=loop_evidence)
@@ -1384,6 +1412,7 @@ def initial_state(
         "requested_procedure_id": procedure_id or None,
         "persisted": False,
         "infeasible": False,
+        "heal_failed": None,
         "memory": None,
         "milestones": None,
         "milestone_index": 0,

@@ -46,11 +46,19 @@ async function main() {
     out({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', session_id: SID });
     return;
   }
+  // FAKE_TRANSIENT_FILE: while that file exists, answer once with a dropped-connection error and delete it,
+  // so the next run (the resume) succeeds. Exercises OAgent's transient-error retry (selftest-agent.js).
+  if (process.env.FAKE_TRANSIENT_FILE && fs.existsSync(process.env.FAKE_TRANSIENT_FILE)) {
+    try { fs.unlinkSync(process.env.FAKE_TRANSIENT_FILE); } catch {}
+    out({ type: 'system', subtype: 'init', session_id: SID, mcp_servers: [] });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API Error: Unable to connect to API (ENOTFOUND)', session_id: SID });
+    return;
+  }
   if (flag('--resume') === 'stale') { process.stderr.write('No conversation found with session ID: stale\n'); process.exit(1); }
 
   // Proxy selftests: plain text frames, no MCP round trip. FAKE_TEXT sets the reply; FAKE_DELAY_MS slows it.
   if (process.env.FAKE_SIMPLE) {
-    const text = process.env.FAKE_TEXT || `You said: ${prompt.trim()}`;
+    const text = (process.env.FAKE_TEXT_FILE && fs.existsSync(process.env.FAKE_TEXT_FILE) ? fs.readFileSync(process.env.FAKE_TEXT_FILE, 'utf8').trim() : '') || process.env.FAKE_TEXT || `You said: ${prompt.trim()}`;
     const delay = Number(process.env.FAKE_DELAY_MS || 0);
     out({ type: 'system', subtype: 'init', session_id: SID, mcp_servers: [] });
     // A prompt with the word "hang" keeps the task running until it is stopped (selftest-tasks.js).

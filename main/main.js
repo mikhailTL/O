@@ -2087,6 +2087,20 @@ app.whenReady().then(() => {
         checkAccessibility().catch(() => {});
       });
       engine.on('dead', () => broadcast({ type: 'engine', ...engineStatus() }));
+      // A dead engine used to wait for someone to press "Set up O". Now the venv/engine steps run themselves,
+      // once per launch, the first time the engine dies for want of them (python, venv, engine steps only;
+      // nothing that opens a terminal or asks for a permission).
+      let autoSetup = false;
+      engine.on('dead', ({ error } = {}) => {
+        if (autoSetup || !/python|o_engine|No module|not installed|venv/i.test(String(error || engine.lastError || ''))) return;
+        autoSetup = true;
+        const s = getSetup();
+        if (!s) return;
+        logApp('info', `engine: running setup automatically (${String(error || engine.lastError || '').slice(0, 80)})`);
+        (async () => {
+          for (const step of ['python', 'venv', 'engine']) { const r = await s.run(step).catch((e) => ({ ok: false, error: e.message })); if (r && r.ok === false && r.running) break; }
+        })().catch(() => {});
+      });
       engine.start().catch((err) => logApp('error', `engine start failed: ${err.message}`));
       startProxy();
     }).catch((err) => console.error('[o] engine not started:', err.message));

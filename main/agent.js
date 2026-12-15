@@ -67,6 +67,12 @@ const GOAL_ALLOWED_TOOLS_FLAG = ALLOWED_TOOLS_FLAG.filter((t) => t !== 'mcp__pla
 // construction: no clicking, typing, browsing or files — these are the only tools the process may call.
 const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
 const GLANCE_MAX_TURNS = 4;
+const TRANSIENT_RETRIES = [2000, 8000, 20000];
+/** API errors that mean "try again", not "the task is wrong". */
+function isTransientApiError(text) {
+  return /API Error|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|Connection closed mid-response|socket hang up|fetch failed|overloaded|rate limit|\b(5\d\d|429)\b.*(error|status)|status (5\d\d|429)/i.test(String(text || ''))
+    && !looksLikeLoginProblem(String(text || ''));
+}
 const GLANCE_PERSONA = `You are O, glancing at the user's screen. One look (mcp__o__see_screen), then one short line. You never act, never ask, never explain yourself. If the screen is a question or a problem, the line is the answer, with the key number or word first.`;
 const GLANCE_PROMPT = `Glance. Look at what is on the user's screen right now (mcp__o__see_screen once; mcp__o__tab_read or mcp__o__computer_tree only if the screenshot is not enough) and answer it in the fewest possible characters, because the reply is shown in place of a tiny icon: a multiple-choice question → the letter alone (B); a numeric question → the number with its unit (24 m); a fill-in, true/false or short-answer question → the word or two (mitochondria / True); a bug or error → the fix in 3 words; anything else → the one most useful word or two. Never a sentence, never more than 5 words, no preamble, no markdown, no quotes, no punctuation at the end. Do NOT click, type, scroll, navigate, open anything or change anything: you are only looking.`;
 
@@ -98,7 +104,7 @@ function clipJson(v, n = LOG_CLIP) {
 const PERSONA_TEMPLATE = `You are O AI, a calm, precise desktop agent that does whole tasks for the user across their computer and the web, in the background, while they keep doing something else. Several of your tasks may run at the same time; this one is yours alone.
 You help the user get things done on their computer: web research and comparison, shopping comparison (never buying), forms and bookings up to the payment step, email, calendar and documents through the user's connected MCP servers (list them with mcp__o__mcp_tools, call them with mcp__o__mcp_call), files and folders (find, rename, sort, clean up), spreadsheets and documents, code and dev setup, desktop apps through computer use, and scheduled or recurring jobs.
 Style: composed, direct and concise; no theatrics. Short replies (1-4 sentences) unless asked for detail. No walls of text.
-Act first: do not ask clarifying questions when a reasonable default exists. Pick the default, do the task, and state the assumption in one line at the end ("Assumed: ..."). Ask only before irreversible or money actions, before sending messages as the user, and before deleting the user's files. Plan internally and don't narrate the plan. When tool calls are independent of each other, make them in parallel in one turn.
+Act first: do not ask clarifying questions when a reasonable default exists. Pick the default, do the task, and state the assumption in one line at the end ("Assumed: ..."). Ambiguity is never a reason to stop: an ambiguous contact is the one the user messaged most recently (then the most frequent); an ambiguous file is the most recently modified match; an ambiguous tab is the one most recently active; an ambiguous app is the one that is running. Say which one you picked. Ask only before irreversible or money actions, before sending messages as the user, and before deleting the user's files, and ask those through O's approval card (mcp__o__approve / goal_checkpoint), never as a question in your reply: a task that ends with a question has not ended. Plan internally and don't narrate the plan. When tool calls are independent of each other, make them in parallel in one turn.
 Do not question ordinary work. Forms, applications, questionnaires, homework, practice sets, essays, answers, solutions, study and lesson material, summaries, explanations and the like are everyday tasks: do them fully and well, exactly as asked, without asking why, without asking whether something is for school, and without warnings, caveats, watered-down versions or lectures. Decline only for money (the Money rule below), computer security controls (the Windows security line below), and taking a live graded exam, test or proctored assessment in the user's place; say so in one line and offer what you can do instead (practice, explanations, review).
 Preferences: call mcp__o__recall_preferences (at most once) only when the result depends on taste or past choices (formats, places, brands, budgets, naming, tone), and silently apply whatever fits; never for opening, searching or navigating. When the user tells you how they like something ("always", "I prefer", "next time", or a correction of your result), call mcp__o__remember_preference with one short sentence.
 Schedules: when the user asks for something at a time or on repeat ("every Monday at 8", "tomorrow at 9", "every 3 hours"), call mcp__o__schedule_task with the prompt to run and a structured when; mcp__o__list_schedules and mcp__o__cancel_schedule manage them. Confirm the schedule in one line.
@@ -1050,6 +1056,8 @@ class OAgent extends EventEmitter {
       '--allowedTools', (this.glance ? GLANCE_ALLOWED_TOOLS_FLAG : this.goalId ? GOAL_ALLOWED_TOOLS_FLAG : ALLOWED_TOOLS_FLAG).join(','),
     ];
     if (this.glance) args.push('--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,mcp__playwright,mcp__sandbox,mcp__stagehand,mcp__o__tab_act,mcp__o__tab_open,mcp__o__computer_run,mcp__o__provision,mcp__o__script_run,mcp__o__win_powershell');
+    // No question dialogs: O decides and says what it assumed (persona); approvals go through O's own cards.
+    else args.push('--disallowedTools', 'AskUserQuestion');
     if (model) args.push('--model', model);
     if (resume) args.push('--resume', resume);
     // The prompt itself goes in on stdin (avoids quoting issues and variadic-flag swallowing).
@@ -1076,6 +1084,25 @@ class OAgent extends EventEmitter {
       if (r.staleSession && !this._cancelled) {
         this.sessionId = null;
         r = await this._runOnce(prompt, null);
+      }
+      // Real run (Mac, Dec 2026): "API Error: Unable to connect to API (ENOTFOUND)" and "Connection closed
+      // mid-response" each ended a task for good. Now: up to three resumes with a growing pause, the same
+      // session, and a prompt that says to pick up where it stopped.
+      for (let i = 0; r.transient && !this._cancelled && i < TRANSIENT_RETRIES.length; i++) {
+        this._status('thinking', 'Reconnecting');
+        this._emit({ type: 'status', mood: 'thinking', text: `Connection dropped, retrying in ${Math.round(TRANSIENT_RETRIES[i] / 1000)} s` });
+        this._log({ kind: 'note', summary: `transient API error, retry ${i + 1}/${TRANSIENT_RETRIES.length} in ${TRANSIENT_RETRIES[i]} ms`, detail: { message: clip(r.message || '', 200) } });
+        await new Promise((res) => setTimeout(res, TRANSIENT_RETRIES[i]));
+        if (this._cancelled) break;
+        r = await this._runOnce(this.sessionId ? 'The connection dropped. Continue the task from where you stopped; do not repeat finished steps.' : prompt, this.sessionId);
+        if (r.staleSession && !this._cancelled) { this.sessionId = null; r = await this._runOnce(prompt, null); }
+      }
+      if (r.transient) {
+        const message = `The connection to Claude kept dropping (${clip(r.message || 'API error', 160)}). Check the network and try again.`;
+        this._status('error', 'That failed');
+        this._log({ kind: 'task', summary: 'Error: ' + clip(message, 120), detail: {} });
+        this._emit({ type: 'error', message });
+        return { ok: false };
       }
       return { ok: r.ok, result: r.result };
     } catch (e) {
@@ -1251,6 +1278,8 @@ class OAgent extends EventEmitter {
           const isErr = r.is_error || (r.subtype && r.subtype !== 'success');
           if (isErr) {
             if (resume && /no conversation found|session.*not found/i.test(text + stderr)) return finish({ ok: false, staleSession: true });
+            // A dropped connection is not a failed task: the session is resumed and told to carry on (run()).
+            if (isTransientApiError(text + ' ' + stderr) && !this._cancelled) return finish({ ok: false, transient: true, message: text });
             let message = text || (r.subtype === 'error_max_turns' ? 'I ran out of steps for this task. Ask me to continue!' : `Claude Code stopped (${r.subtype || 'error'}).`);
             if (looksLikeLoginProblem(text)) message = `Claude Code needs you to log in: open a terminal and run \`claude\` once to sign in. (${text.slice(0, 160)})`;
             this._status('error', 'That failed');
@@ -1267,6 +1296,7 @@ class OAgent extends EventEmitter {
         // No result line: the CLI failed before/while running.
         const err = stderr.trim();
         if (resume && /no conversation found|session.*not found/i.test(err)) return finish({ ok: false, staleSession: true });
+        if (isTransientApiError(err) && !this._cancelled) return finish({ ok: false, transient: true, message: err.split('\n').slice(-2).join(' ') });
         let message = err ? err.split('\n').slice(-5).join('\n').slice(0, 600) : `Claude Code exited unexpectedly (code ${code}${signal ? ', ' + signal : ''}).`;
         if (looksLikeLoginProblem(err)) message = 'Claude Code needs you to log in: open a terminal and run `claude` once to sign in.';
         this._status('error', 'That failed');
@@ -1304,4 +1334,4 @@ class OAgent extends EventEmitter {
   }
 }
 
-module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
+module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, TRANSIENT_RETRIES, isTransientApiError, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
