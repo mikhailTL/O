@@ -352,6 +352,21 @@ function ok(cond, label) {
     ga.dispose();
   }
 
+  {
+    // Teach mode ("show me how"): look and draw, never act. Overlay marks are validated before they reach the screen.
+    const { TEACH_RE, overlayMark } = require('../agent');
+    ok(TEACH_RE.test('show me how to add a layer mask') && TEACH_RE.test('where do I change the margins') && !TEACH_RE.test('rename my photos by date'), 'teach: prompts that ask to be shown are recognised');
+    const ta = new OAgent({ userDataDir, getSettings: () => ({ permissionMode: 'log', browserMode: 'auto' }), taskId: 'teach1' });
+    await ta.ensureServer();
+    ta._taskScope = 'beside'; ta._teach = true;
+    const f = await ta.writeMcpConfig();
+    const args = ta._buildArgs({ permissionMode: 'log', browserMode: 'auto' }, f, null, { model: '', route: 'main' });
+    const dis = args[args.indexOf('--disallowedTools') + 1];
+    ok(/AskUserQuestion/.test(dis) && /mcp__o__tab_act/.test(dis) && /mcp__o__computer_run/.test(dis) && /mcp__playwright/.test(dis) && !/see_screen|overlay|screen_wait/.test(dis), 'teach: acting tools disallowed, looking and drawing allowed');
+    ok(overlayMark({ kind: 'circle', x: 0.3, y: 0.4, text: 'Here', ttl: 3 }).ttl === 3000 && overlayMark({ kind: 'arrow', x1: 1 }).error && overlayMark({ kind: 'nope' }).error && overlayMark({ kind: 'text', text: 'x', color: 'javascript:alert' }).color === undefined, 'overlay: marks validated (kinds, required coordinates, colour)');
+    ta.dispose();
+  }
+
   agent.dispose();
   bare.dispose();
   try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}

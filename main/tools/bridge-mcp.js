@@ -360,6 +360,17 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { seconds: { type: 'number', minimum: 0.2, maximum: 30, description: 'How long to wait at most (default 5).' } }, additionalProperties: false },
   },
   {
+    name: 'overlay',
+    description: 'Draw on top of the user\'s screen without touching anything: circle a spot ({kind:"circle", x, y, r?, text?}), box an area ({kind:"box", x, y, w, h, text?}), ' +
+      'draw an arrow ({kind:"arrow", x1, y1, x2, y2, text?}), put a short reply or instruction on screen ({kind:"text", text, x?, y?}), or {kind:"clear"}. ' +
+      'Coordinates are pixels of your last mcp__o__see_screen image (or fractions 0..1 of the screen). n numbers a step; color sets the ink ("#5B9DFF", "red"); paper:true gives a light label; ' +
+      'ttl is seconds before it fades (default 12). Use it to show the user where to click when they ask to be shown or taught, to point at what you mean, and to answer in place when a sentence on screen beats a reply. Marks are click-through.',
+    inputSchema: { type: 'object', properties: {
+      kind: { type: 'string', enum: ['circle', 'box', 'arrow', 'text', 'clear'] }, text: { type: 'string', maxLength: 600 }, n: { type: 'number' }, color: { type: 'string', maxLength: 20 }, paper: { type: 'boolean' }, ttl: { type: 'number', minimum: 0.5, maximum: 120 }, id: { type: 'string', maxLength: 40 },
+      x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, r: { type: 'number' }, x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' },
+    }, required: ['kind'], additionalProperties: false },
+  },
+  {
     name: 'log_note',
     description: 'Write a one-line explanation of what you are doing or why into the O action log the user reads.',
     inputSchema: {
@@ -738,6 +749,27 @@ function summarizeJob(job) {
 // ---------------------------------------------------------------- tools
 
 let lastScreenSeq = 0; // the live feed's frame number of this agent's last look
+let lastScreenSize = null; // {width, height} of the last screenshot the model saw: overlay coordinates are in it
+const OVERLAY_URL = SCREEN_URL ? SCREEN_URL.replace(/\/screen$/, '/overlay') : '';
+
+/** Draw on the user's screen. Coordinates are pixels of the last see_screen image (converted to fractions). */
+async function overlay(args) {
+  if (!OVERLAY_URL) return textResult('The overlay is not set up in this O.', true);
+  const a = args && typeof args === 'object' ? { ...args } : {};
+  const sz = lastScreenSize;
+  const frac = (v, axis) => (v == null ? v : sz && Number(v) > 1 ? Number(v) / (axis === 'x' ? sz.width : sz.height) : Number(v));
+  for (const k of ['x', 'x1', 'x2', 'w']) if (a[k] != null) a[k] = frac(a[k], 'x');
+  for (const k of ['y', 'y1', 'y2', 'h']) if (a[k] != null) a[k] = frac(a[k], 'y');
+  if (a.r != null && sz && Number(a.r) > 1) a.r = Number(a.r) * (1280 / Math.max(sz.width, 1)); // radius in overlay pixels, roughly
+  if (!sz && ['circle', 'box', 'arrow'].includes(a.kind) && [a.x, a.x1].some((v) => v != null && Number(v) > 1)) return textResult('Call mcp__o__see_screen first: overlay coordinates are pixels of that image (or fractions 0..1 of the screen).', true);
+  try {
+    const r = await request('POST', OVERLAY_URL, a, PERM_TOKEN);
+    if (!r || r.error) return textResult((r && r.error) || 'Could not draw on the screen.', true);
+    return textResult(a.kind === 'clear' ? 'Overlay cleared.' : `Drawn on the user's screen (${a.kind}${a.text ? ': ' + String(a.text).slice(0, 60) : ''}); it fades in ${a.ttl || 12} s.`);
+  } catch (e) {
+    return textResult(e.message, true);
+  }
+}
 
 async function seeScreen(args) {
   if (!SCREEN_URL) return textResult('Screen access is not set up in this O.', true);
@@ -745,6 +777,7 @@ async function seeScreen(args) {
     const r = await request('POST', SCREEN_URL, { ...(args || {}), since: lastScreenSeq }, PERM_TOKEN);
     if (!r || r.error || !r.data) return textResult((r && r.error) || 'Could not capture the screen.', true);
     if (r.seq) lastScreenSeq = r.seq;
+    lastScreenSize = { width: r.width, height: r.height };
     const info = `Screenshot of the user's screen (${r.width}x${r.height}${r.displays > 1 ? `, display ${r.displayIndex + 1} of ${r.displays}` : ''}${r.live ? ', from the live feed' : ''}).` +
       (r.cursor ? ` Their mouse cursor is at about (${r.cursor.x}, ${r.cursor.y}) in this image.` : '') +
       (r.note ? ' ' + r.note : '');
@@ -1264,6 +1297,8 @@ async function callTool(name, args) {
       return seeScreen(args);
     case 'screen_wait':
       return screenWait(args);
+    case 'overlay':
+      return overlay(args);
     case 'log_note':
       return logNote(args);
     case 'provision':

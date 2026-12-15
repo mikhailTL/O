@@ -650,6 +650,45 @@ function win32OverlayOptions() {
   return process.platform === 'win32' ? { thickFrame: false, roundedCorners: false, skipTaskbar: true } : {};
 }
 
+// ---------------------------------------------------------------- the on-screen overlay
+// A click-through, transparent window over the display O is looking at. The agent draws on it (circles, boxes,
+// arrows, labels, a reply in text) through mcp__o__overlay; marks fade by themselves. It never takes clicks,
+// focus or keys: the user's work underneath is untouched.
+let overlayWin = null;
+function getOverlayWindow() {
+  if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  overlayWin = new BrowserWindow({
+    x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+    ...(ISLAND_IS_PANEL ? { type: 'panel' } : {}),
+    ...(process.platform === 'darwin' ? { enableLargerThanScreen: true } : {}),
+    ...win32OverlayOptions(),
+    transparent: true, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, hasShadow: false,
+    skipTaskbar: true, alwaysOnTop: true, focusable: false, fullscreenable: false, backgroundColor: '#00000000', title: 'O overlay', show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+  });
+  overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  try { overlayWin.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
+  try { overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
+  try { overlayWin.setContentProtection(true); } catch (_) {} // never in O's own screenshots
+  overlayWin.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
+  overlayWin.on('closed', () => { overlayWin = null; });
+  return overlayWin;
+}
+let overlayHide = null;
+if (process.env.O_DEBUG === '1') global.__oDebug = { drawOverlay: (m) => drawOverlay(m), overlayWindow: () => overlayWin };
+/** Draw one mark; `mark.x/y` are fractions (0..1) of the display or pixels. Hides the window once marks have faded. */
+function drawOverlay(mark) {
+  const w = getOverlayWindow();
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  try { w.setBounds(d.bounds); } catch (_) {}
+  const send = () => { w.webContents.send('agent:event', { type: 'overlay', mark }); if (!w.isVisible()) w.showInactive(); };
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', send); else send();
+  clearTimeout(overlayHide);
+  const ttl = mark.kind === 'clear' ? 300 : Number.isFinite(mark.ttl) ? mark.ttl : 12000;
+  overlayHide = setTimeout(() => { if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide(); }, ttl + 400);
+}
+
 function createIslandWindow() {
   islandL = computeIslandLayout();
   islandWin = new BrowserWindow({
@@ -1204,6 +1243,13 @@ function getVoice() {
   });
   return voice;
 }
+function stopEverything(why) {
+  const r = stopTask();
+  if (voice && voice.listening) voice.stop();
+  if (overlayWin && !overlayWin.isDestroyed()) drawOverlay({ kind: 'clear' });
+  logApp('note', `stop everything (${why}): ${r && r.dropped != null ? r.dropped + ' task(s)' : 'done'}`);
+  sendToIsland({ type: 'status', mood: 'idle', text: 'Stopped.' });
+}
 function toggleVoice() {
   const v = getVoice();
   if (v.listening) { v.stop(); return; }
@@ -1481,6 +1527,7 @@ function loadAgent() {
     userDataDir: app.getPath('userData'),
     getSettings: () => settings.get(),
     captureScreen,
+    onOverlay: (mark) => { drawOverlay(mark); return { ok: true }; },
     actionLog,
     getEngine: () => (engine && engine.status().ready ? { url: engine.status().url, token: engine.status().token } : null),
     getLinkEndpoint: () => (link ? link.cdpEndpoint() : null),
@@ -1767,6 +1814,7 @@ function registerIpc() {
         { label: 'Discreet (circle only, hugs the bar, nothing pops up)', type: 'checkbox', checked: !!settings.get().discreet, click: (mi) => setDiscreet(mi.checked) },
         { label: 'Glance at my screen (answer replaces the O)', accelerator: 'CommandOrControl+Shift+G', click: () => startGlance() },
         { label: voice && voice.listening ? 'Stop listening' : 'Talk to O (on-device speech)', accelerator: 'CommandOrControl+Shift+V', click: () => toggleVoice() },
+        { label: 'Stop everything', accelerator: 'CommandOrControl+Shift+Escape', click: () => stopEverything('menu') },
         { label: 'Presence', submenu: [
           ['Bold', 1], ['Normal', 0.75], ['Subtle', 0.45], ['Ghost', 0.15],
         ].map(([label, v]) => ({ label, type: 'radio', checked: Math.abs((Number(settings.get().presence) || 1) - v) < 0.06, click: () => setPresence(v) })) },
@@ -2267,6 +2315,8 @@ app.whenReady().then(() => {
     try { globalShortcut.register('CommandOrControl+Shift+Space', togglePanel); } catch (_) {}
     try { globalShortcut.register('CommandOrControl+Shift+G', () => startGlance()); } catch (_) {} // Glance from any mode
     try { globalShortcut.register('CommandOrControl+Shift+V', () => toggleVoice()); } catch (_) {} // talk to O
+    // Stop everything: every running task, the listening session, the overlay. One chord, from anywhere.
+    try { globalShortcut.register('CommandOrControl+Shift+Escape', () => stopEverything('shortcut')); } catch (_) {}
     if (process.platform === 'win32') {
       console.log(r.summon ? `[o] command bar shortcut: ${r.summon} (tried ${r.tried.join(', ')})` : `[o] no launcher shortcut free (tried ${r.tried.join(', ')}); Ctrl+Shift+O only`);
     }

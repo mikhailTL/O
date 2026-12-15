@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>O overlay</title>
+<style>
+  :root { --ink: #ffffff; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; pointer-events: none; }
+  body { font-family: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .mark { transform-box: fill-box; transform-origin: center; }
+  .circle { fill: none; stroke: var(--ink); stroke-width: 3; filter: drop-shadow(0 0 1px rgba(0,0,0,.7)) drop-shadow(0 0 6px rgba(255,255,255,.45)); animation: in 220ms cubic-bezier(.23,1,.32,1) both; }
+  .arrow { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1px rgba(0,0,0,.7)); animation: in 220ms cubic-bezier(.23,1,.32,1) both; }
+  .box { fill: none; stroke: var(--ink); stroke-width: 2.5; rx: 8; filter: drop-shadow(0 0 1px rgba(0,0,0,.7)); animation: in 220ms cubic-bezier(.23,1,.32,1) both; }
+  .label { position: absolute; max-width: 46ch; padding: 8px 12px; border-radius: 12px; background: rgba(8, 8, 10, 0.78); color: var(--ink); font-size: 15px; line-height: 1.35;
+    border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 8px 28px rgba(0,0,0,0.35); backdrop-filter: blur(18px) saturate(1.3); animation: in 220ms cubic-bezier(.23,1,.32,1) both; white-space: pre-wrap; }
+  .label.paper { background: rgba(242, 239, 233, 0.92); color: #121416; border-color: rgba(0,0,0,0.1); }
+  .label .n { display: inline-block; min-width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; background: var(--ink); color: #000; font-weight: 600; font-size: 12px; line-height: 20px; text-align: center; }
+  .label.paper .n { background: #121416; color: #fff; }
+  .fade { animation: out 220ms cubic-bezier(.65,0,.35,1) both; }
+  @keyframes in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+  @keyframes out { to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .circle, .arrow, .box, .label, .fade { animation: none; } }
+</style>
+</head>
+<body>
+<svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="labels"></div>
+<script>
+(() => {
+  const svg = document.getElementById('svg');
+  const labels = document.getElementById('labels');
+  const marks = new Map(); // id -> {els:[], timer}
+  const NS = 'http://www.w3.org/2000/svg';
+  let W = window.innerWidth, H = window.innerHeight;
+  window.addEventListener('resize', () => { W = window.innerWidth; H = window.innerHeight; });
+  const px = (v, axis) => (v <= 1 && v >= 0 ? v * (axis === 'x' ? W : H) : v); // fractions or pixels
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+  function remove(id) {
+    const m = marks.get(id);
+    if (!m) return;
+    clearTimeout(m.timer);
+    m.els.forEach((e) => { e.classList.add('fade'); setTimeout(() => e.remove(), 240); });
+    marks.delete(id);
+  }
+  function keep(id, els, ttl) {
+    remove(id);
+    const m = { els, timer: ttl > 0 ? setTimeout(() => remove(id), ttl) : null };
+    marks.set(id, m);
+  }
+
+  function draw(m) {
+    const color = m.color || '';
+    if (color) document.documentElement.style.setProperty('--ink', color);
+    const ttl = Number.isFinite(m.ttl) ? m.ttl : 12000;
+    const id = m.id || ('m' + Date.now() + Math.random().toString(36).slice(2, 6));
+    const els = [];
+    if (m.kind === 'clear') { [...marks.keys()].forEach(remove); return; }
+    if (m.kind === 'circle') {
+      const cx = px(m.x, 'x'), cy = px(m.y, 'y'), r = Math.max(10, m.r || 28);
+      const c = el('circle', { cx, cy, r, class: 'mark circle' });
+      svg.appendChild(c); els.push(c);
+      if (m.text) els.push(label(m.text, cx + r + 10, cy - 18, m.n, m.paper));
+    } else if (m.kind === 'box') {
+      const x = px(m.x, 'x'), y = px(m.y, 'y'), w = px(m.w, 'x'), h = px(m.h, 'y');
+      const b = el('rect', { x, y, width: w, height: h, class: 'mark box' });
+      svg.appendChild(b); els.push(b);
+      if (m.text) els.push(label(m.text, x, y + h + 10, m.n, m.paper));
+    } else if (m.kind === 'arrow') {
+      const x1 = px(m.x1, 'x'), y1 = px(m.y1, 'y'), x2 = px(m.x2, 'x'), y2 = px(m.y2, 'y');
+      const a = Math.atan2(y2 - y1, x2 - x1), L = 14;
+      const d = `M${x1},${y1} L${x2},${y2} M${x2},${y2} L${x2 - L * Math.cos(a - 0.5)},${y2 - L * Math.sin(a - 0.5)} M${x2},${y2} L${x2 - L * Math.cos(a + 0.5)},${y2 - L * Math.sin(a + 0.5)}`;
+      const p = el('path', { d, class: 'mark arrow' });
+      svg.appendChild(p); els.push(p);
+      if (m.text) els.push(label(m.text, x1 + 8, y1 - 34, m.n, m.paper));
+    } else if (m.kind === 'text') {
+      const x = m.x == null ? 24 : px(m.x, 'x'), y = m.y == null ? 24 : px(m.y, 'y');
+      els.push(label(m.text || '', x, y, m.n, m.paper));
+    } else return;
+    keep(id, els, ttl);
+  }
+
+  function label(text, x, y, n, paper) {
+    const d = document.createElement('div');
+    d.className = 'label' + (paper ? ' paper' : '');
+    if (n != null) { const s = document.createElement('span'); s.className = 'n'; s.textContent = String(n); d.appendChild(s); }
+    d.appendChild(document.createTextNode(String(text)));
+    labels.appendChild(d);
+    // keep it on screen
+    const r = d.getBoundingClientRect();
+    const lx = Math.max(8, Math.min(W - r.width - 8, x)), ly = Math.max(8, Math.min(H - r.height - 8, y));
+    d.style.left = lx + 'px'; d.style.top = ly + 'px';
+    return d;
+  }
+
+  if (window.o && typeof window.o.onAgentEvent === 'function') window.o.onAgentEvent((ev) => { if (ev && ev.type === 'overlay' && ev.mark) draw(ev.mark); });
+})();
+</script>
+</body>
+</html>

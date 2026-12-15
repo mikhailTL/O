@@ -57,7 +57,7 @@ const NATIVE_ACT_TOOLS = ['mcp__o__tab_act', 'mcp__o__tab_open'];
 const STAGEHAND_READ_TOOLS = ['mcp__stagehand__web_observe', 'mcp__stagehand__web_extract'];
 const STAGEHAND_ACT_TOOLS = ['mcp__stagehand__web_act'];
 const BROWSER_MODES = ['auto', 'link', 'mine', 'separate'];
-const SAFE_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'NotebookRead', 'mcp__o__see_screen', 'mcp__o__screen_wait', 'mcp__o__ui_emit', 'mcp__o__ui_morph', 'mcp__o__ui_dock', ...ENGINE_TOOLS.filter((t) => t !== 'mcp__o__provision'), ...APP_TOOLS, ...NATIVE_READ_TOOLS, ...STAGEHAND_READ_TOOLS];
+const SAFE_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'NotebookRead', 'mcp__o__see_screen', 'mcp__o__screen_wait', 'mcp__o__overlay', 'mcp__o__ui_emit', 'mcp__o__ui_morph', 'mcp__o__ui_dock', ...ENGINE_TOOLS.filter((t) => t !== 'mcp__o__provision'), ...APP_TOOLS, ...NATIVE_READ_TOOLS, ...STAGEHAND_READ_TOOLS];
 const SAFE_PREFIXES = ['mcp__playwright__', 'mcp__sandbox__'];
 const ALLOWED_TOOLS_FLAG = [...SAFE_TOOLS, 'mcp__o__provision', 'mcp__playwright', 'mcp__sandbox'];
 // A goal cycle's browser calls are not pre-allowed: each one reaches the bridge's approve tool, where checkpoint
@@ -65,15 +65,35 @@ const ALLOWED_TOOLS_FLAG = [...SAFE_TOOLS, 'mcp__o__provision', 'mcp__playwright
 const GOAL_ALLOWED_TOOLS_FLAG = ALLOWED_TOOLS_FLAG.filter((t) => t !== 'mcp__playwright');
 // Glance (discreet mode, one click on the circle): look at the screen and answer in one short line. Read-only by
 // construction: no clicking, typing, browsing or files — these are the only tools the process may call.
-const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__screen_wait', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
+const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__screen_wait', 'mcp__o__overlay', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
 const GLANCE_MAX_TURNS = 4;
 const TRANSIENT_RETRIES = [2000, 8000, 20000];
+// "show me how", "where do I", "walk me through": the person wants to learn, not to be done for. O looks and
+// draws (overlay circles, arrows, numbered labels) and never clicks, types or navigates for them.
+const TEACH_RE = /\b(show me (how|where)|teach me|how do i\b|how to\b|walk me through|where (is|do i|can i|would i)\b|point (to|at|out)\b|which (button|menu|option|one) (do i|should i)|explain (this|the) (screen|page|error))/i;
+const TEACH_DISALLOWED = 'Bash,Edit,Write,MultiEdit,NotebookEdit,mcp__playwright,mcp__sandbox,mcp__stagehand,mcp__o__tab_act,mcp__o__tab_open,mcp__o__computer_run,mcp__o__computer_replay,mcp__o__provision,mcp__o__script_run,mcp__o__swarm_run,mcp__o__web_run,mcp__o__win_powershell,mcp__o__win_open_settings,mcp__o__win_winget_install,mcp__o__win_set_registry';
 const MINE_RE = /\b(this|my|current|open|active|the)\s+(tab|page|quiz|form|window|screen|assignment|activity|question|doc|document)\b|\bon (my|this) (screen|chrome|safari|browser)\b|\bwhat('s| is) on (my|the) screen\b/i;
 /** API errors that mean "try again", not "the task is wrong". */
 function isTransientApiError(text) {
   return /API Error|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|Connection closed mid-response|socket hang up|fetch failed|overloaded|rate limit|\b(5\d\d|429)\b.*(error|status)|status (5\d\d|429)/i.test(String(text || ''))
     && !looksLikeLoginProblem(String(text || ''));
 }
+ /** Validate one overlay mark from the bridge: kinds, numbers as fractions 0..1 or pixels, text length, colour. */
+function overlayMark(p) {
+  const m = p && typeof p === 'object' ? p : {};
+  const kind = String(m.kind || '');
+  if (!['circle', 'box', 'arrow', 'text', 'clear'].includes(kind)) return { error: 'kind must be circle, box, arrow, text or clear' };
+  const num = (v) => (v == null || v === '' ? undefined : Number.isFinite(Number(v)) ? Number(v) : NaN);
+  const out = { kind, id: typeof m.id === 'string' ? m.id.slice(0, 40) : undefined, text: typeof m.text === 'string' ? m.text.slice(0, 600) : undefined, n: Number.isFinite(Number(m.n)) ? Number(m.n) : undefined, paper: !!m.paper, ttl: Number.isFinite(Number(m.ttl)) ? Math.min(120000, Math.max(500, Number(m.ttl) * 1000)) : undefined };
+  if (typeof m.color === 'string' && /^#[0-9a-f]{3,8}$|^[a-z]{3,20}$/i.test(m.color)) out.color = m.color;
+  for (const k of ['x', 'y', 'w', 'h', 'r', 'x1', 'y1', 'x2', 'y2']) { const v = num(m[k]); if (Number.isNaN(v)) return { error: `${k} must be a number` }; if (v !== undefined) out[k] = v; }
+  if (kind === 'circle' && (out.x == null || out.y == null)) return { error: 'circle needs x and y' };
+  if (kind === 'box' && [out.x, out.y, out.w, out.h].some((v) => v == null)) return { error: 'box needs x, y, w and h' };
+  if (kind === 'arrow' && [out.x1, out.y1, out.x2, out.y2].some((v) => v == null)) return { error: 'arrow needs x1, y1, x2 and y2' };
+  if (kind === 'text' && !out.text) return { error: 'text needs text' };
+  return out;
+}
+
 const GLANCE_PERSONA = `You are O, glancing at the user's screen. One look (mcp__o__see_screen), then one short line. You never act, never ask, never explain yourself. If the screen is a question or a problem, the line is the answer, with the key number or word first.`;
 const GLANCE_PROMPT = `Glance. Look at what is on the user's screen right now (mcp__o__see_screen once; mcp__o__tab_read or mcp__o__computer_tree only if the screenshot is not enough) and answer it in the fewest possible characters, because the reply is shown in place of a tiny icon: a multiple-choice question → the letter alone (B); a numeric question → the number with its unit (24 m); a fill-in, true/false or short-answer question → the word or two (mitochondria / True); a bug or error → the fix in 3 words; anything else → the one most useful word or two. Never a sentence, never more than 5 words, no preamble, no markdown, no quotes, no punctuation at the end. Do NOT click, type, scroll, navigate, open anything or change anything: you are only looking.`;
 
@@ -115,6 +135,7 @@ Speed: act directly; each step costs the user time and money. To reach a site, u
 {{BROWSER_RULES}}
 {{INTERNAL_PAGES}}
 {{SANDBOX_RULES}}
+Teach, don't do: when the user asks to be shown or taught ("show me how", "where do I", "walk me through"), you look (mcp__o__see_screen) and draw (mcp__o__overlay): circle the control, number the steps, add a one-line label each, and do not click, type or navigate for them; wait for the screen to change (mcp__o__screen_wait) and draw the next step. On-screen replies: when a short answer belongs where the user is looking (a figure beside their question, a translation beside the text), put it there with mcp__o__overlay {kind:"text"} instead of only in your reply.
 Screen: you can see the user's screen with the mcp__o__see_screen tool (a screenshot of the display under their cursor; while you work O keeps a live feed, so it answers at once and tells you what changed since your last look). After an action whose effect shows on screen, call mcp__o__screen_wait instead of sleeping: it returns the moment the screen changes. Use it whenever they mention what's on their screen ("this", "this page", "this question", "can you see my screen?") instead of saying you can't see it, and take a fresh one when you need to see changes. To act on a web page they're looking at, use your browser tools in that tab.
 Desktop apps: you can operate desktop applications yourself through O's computer-use engine (Linux: an isolated display; macOS: each app's accessibility tree, without the user's mouse or keyboard): mcp__o__computer_run {goal, app} plans and runs it and stores the result as a procedure, mcp__o__computer_replay replays a stored procedure with no model calls, mcp__o__computer_tree and mcp__o__computer_find read the app's accessibility tree. The user's own mouse and keyboard are never touched. If computer_run fails, read its error and call it again with a corrected goal rather than driving the display yourself.${process.platform === 'win32' ? `
 Windows: this PC has no accessibility prompts, so computer_run acts on the real desktop through UI Automation and, when a control has no pattern, by clicking and typing; it can change settings, install programs and work in any app or browser. Also: mcp__o__win_powershell {script} runs PowerShell (prefer it for files, services, scheduled tasks, network, system information), mcp__o__win_open_settings {page} opens a Windows Settings page, mcp__o__win_winget_install {id} installs software, mcp__o__win_set_registry writes registry values. Security controls (Defender, SmartScreen, firewall, UAC, credential stores) are refused by the engine; do not try to route around them.` : ''}
@@ -536,7 +557,7 @@ class OAgent extends EventEmitter {
    * @param {() => ({url:string, token:string}|null)} [o.getEngine]  running engine endpoint, if any
    * @param {() => (string|null)} [o.getChatId]  id of the open chat: the bridge's GenUI surface is `chat:<id>` (else `chat:default`)
    */
-  constructor({ userDataDir, getSettings, onPermissionRequest, captureScreen, getLinkEndpoint, actionLog, getEngine, getChatId, taskId, onSchedule, onGoal, goalId, glance, findStagehand: findStagehandImpl } = {}) {
+  constructor({ userDataDir, getSettings, onPermissionRequest, captureScreen, onOverlay, getLinkEndpoint, actionLog, getEngine, getChatId, taskId, onSchedule, onGoal, goalId, glance, findStagehand: findStagehandImpl } = {}) {
     super();
     this.findStagehand = typeof findStagehandImpl === 'function' ? findStagehandImpl : findStagehand;
     // A task agent (one per task in main/tasks.js) tags every event and log entry with its task id and
@@ -552,6 +573,7 @@ class OAgent extends EventEmitter {
     this.getSettings = getSettings || (() => ({}));
     this.onPermissionRequest = onPermissionRequest || null;
     this.captureScreen = captureScreen || null;
+    this.onOverlay = onOverlay || null;
     this.getLinkEndpoint = getLinkEndpoint || (() => null);
     this.actionLog = actionLog || null;
     this.getEngine = getEngine || (() => null);
@@ -645,7 +667,7 @@ class OAgent extends EventEmitter {
 
   _onHttp(req, res) {
     const reply = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    if (req.method !== 'POST' || !['/approve', '/screen', '/log', '/ui', '/schedule', '/goal'].includes(req.url)) return reply(404, { behavior: 'deny', message: 'not found' });
+    if (req.method !== 'POST' || !['/approve', '/screen', '/log', '/ui', '/schedule', '/goal', '/overlay'].includes(req.url)) return reply(404, { behavior: 'deny', message: 'not found' });
     const tok = req.headers['x-o-token'] || '';
     const a = Buffer.from(String(tok)), b = Buffer.from(this._token);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return reply(403, { behavior: 'deny', message: 'bad token' });
@@ -656,6 +678,14 @@ class OAgent extends EventEmitter {
       let p;
       try { p = JSON.parse(body); } catch { return reply(400, { behavior: 'deny', message: 'bad request' }); }
       if (req.url === '/screen') return reply(200, await this._screen(p));
+      if (req.url === '/overlay') {
+        if (!this.onOverlay) return reply(200, { error: 'The overlay is not available in this build of O.' });
+        if (this._cancelled) return reply(200, { error: 'The user stopped this task.' });
+        const mark = overlayMark(p);
+        if (mark.error) return reply(200, { error: mark.error });
+        this._log({ kind: 'tool', summary: `overlay ${mark.kind}${mark.text ? ': ' + clip(mark.text, 80) : ''}`, detail: { mark } });
+        return reply(200, this.onOverlay(mark));
+      }
       if (req.url === '/log') return reply(200, this._ingest(p));
       if (req.url === '/ui') return reply(200, this._ui(p));
       if (req.url === '/schedule') return reply(200, await this._schedule(p));
@@ -1058,8 +1088,9 @@ class OAgent extends EventEmitter {
       '--allowedTools', (this.glance ? GLANCE_ALLOWED_TOOLS_FLAG : this.goalId ? GOAL_ALLOWED_TOOLS_FLAG : ALLOWED_TOOLS_FLAG).join(','),
     ];
     if (this.glance) args.push('--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,mcp__playwright,mcp__sandbox,mcp__stagehand,mcp__o__tab_act,mcp__o__tab_open,mcp__o__computer_run,mcp__o__provision,mcp__o__script_run,mcp__o__win_powershell');
-    // No question dialogs: O decides and says what it assumed (persona); approvals go through O's own cards.
-    else args.push('--disallowedTools', 'AskUserQuestion');
+    // Teach mode: look and draw, never act. Otherwise only the question dialog is off (O decides, says what
+    // it assumed; approvals go through O's own cards).
+    else args.push('--disallowedTools', this._teach ? 'AskUserQuestion,' + TEACH_DISALLOWED : 'AskUserQuestion');
     if (model) args.push('--model', model);
     if (resume) args.push('--resume', resume);
     // The prompt itself goes in on stdin (avoids quoting issues and variadic-flag swallowing).
@@ -1123,7 +1154,10 @@ class OAgent extends EventEmitter {
     this._lastSettings = s;
     // "this tab", "my tab", "this page", "the open tab" ...: the task is about the tab the user is looking at,
     // so tab_act may act there. Anything else works beside the user, never in their active tab.
-    if (!resume) this._taskScope = MINE_RE.test(String(prompt || '')) ? 'mine' : 'beside';
+    if (!resume) {
+      this._taskScope = MINE_RE.test(String(prompt || '')) ? 'mine' : 'beside';
+      this._teach = !this.glance && !this.goalId && TEACH_RE.test(String(prompt || ''));
+    }
     const files = this._writeMcpConfig(s);
     const route = routeModel(prompt, s, { resume: !!resume, goal: !!this.goalId, glance: this.glance });
     this.lastRoute = route;
@@ -1339,4 +1373,4 @@ class OAgent extends EventEmitter {
   }
 }
 
-module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, TRANSIENT_RETRIES, isTransientApiError, MINE_RE, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
+module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, TRANSIENT_RETRIES, isTransientApiError, MINE_RE, TEACH_RE, overlayMark, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
