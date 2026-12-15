@@ -28,6 +28,7 @@ import time
 from typing import Any
 
 from ..schema import Target
+from . import ax_events
 from .base import BackendError, CUBackend, Node, Rect, find_in
 
 ACCESSIBILITY_NEEDED = "accessibility permission needed"
@@ -111,6 +112,7 @@ class AxBackend(CUBackend):
     def __init__(self, allow_pixels: bool = False, display: str | None = None) -> None:
         super().__init__(allow_pixels=allow_pixels, display=display)
         self._handles: dict[str, Any] = {}
+        self._last_pid: int | None = None
         self.impl = AX_IMPL
         self._lock = threading.RLock()
         # (pid, window glob or None) -> (monotonic time, nodes, digest)
@@ -211,6 +213,7 @@ class AxBackend(CUBackend):
             target = self.resolve_pid(app, pid)
             if target is None:
                 return []
+            self._last_pid = target  # the app this job works in: background keystrokes go to it
             node = self._app_tree(target, window or None)
             return [node] if node is not None else []
 
@@ -432,6 +435,15 @@ class AxBackend(CUBackend):
                     el.AXFocused = True
                 except Exception:  # noqa: BLE001
                     pass
+        # Background typing: keyboard events posted to the app's own process, so the user's focus, mouse and
+        # keyboard are never touched and the app need not be in front (ax_events).
+        pid = ax_events.pid_of_node(node) if node is not None else None
+        if pid is None:
+            pid = self._last_pid
+        if pid is not None and not self.allow_pixels:
+            ax_events.post_text(pid, text)
+            self.invalidate(pid)
+            return
         self.require_pixels("type")
         _pyautogui().write(text, interval=0.02)
 
@@ -441,6 +453,10 @@ class AxBackend(CUBackend):
 
     def _key(self, keys: str) -> None:
         self._require()
+        if self._last_pid is not None and not self.allow_pixels:
+            ax_events.post_key(self._last_pid, keys)
+            self.invalidate(self._last_pid)
+            return
         self.require_pixels("key press")
         parts = [p.strip().lower().replace("cmd", "command") for p in keys.split("+") if p.strip()]
         _pyautogui().hotkey(*parts) if len(parts) > 1 else _pyautogui().press(parts[0])

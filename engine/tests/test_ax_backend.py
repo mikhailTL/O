@@ -262,3 +262,37 @@ def test_concurrent_tree_reads_and_clicks_do_not_lose_handles(ax):
     assert errors == []
     close = [w for w in ax.desk.apps[11].el.AXChildren if w.AXTitle == "Untitled 2"][0].AXChildren[1]
     assert close.pressed == 50
+
+
+# ------------------------------------------------------------------ background input (no pixels, no focus)
+
+
+def test_key_and_type_go_to_the_app_the_job_works_in_not_the_users_focus(ax, monkeypatch):
+    """Safari is in the background (TextEdit is frontmost). After a tree read scoped to Safari, a key press and
+    typed text are posted to Safari's pid: the user's focus, mouse and keyboard stay theirs."""
+    from o_engine.cu.backends import ax_events
+    sent = []
+    monkeypatch.setattr(ax_events, "post_key", lambda pid, keys, **k: sent.append(("key", pid, keys)))
+    monkeypatch.setattr(ax_events, "post_text", lambda pid, text, **k: sent.append(("text", pid, text)))
+    tree = ax.tree(app="Safari")
+    assert tree and tree[0].id == "p22"
+    ax.key("cmd+l")
+    ax.type_text(None, "apple.com\n")
+    assert sent == [("key", 22, "cmd+l"), ("text", 22, "apple.com\n")]
+
+
+def test_type_into_a_node_posts_to_that_nodes_process(ax, monkeypatch):
+    from o_engine.cu.backends import ax_events
+    sent = []
+    monkeypatch.setattr(ax_events, "post_text", lambda pid, text, **k: sent.append((pid, text)))
+    ax.tree(app="TextEdit")
+    nodes = ax.tree(app="Safari")
+    button = next(n for n in _walk(nodes) if n.role == "button" and n.name == "Reload")
+    ax.type_text(button, "x")
+    assert sent == [(22, "x")], "the node's own pid (p22.) wins over the last tree read"
+
+
+def _walk(nodes):
+    for n in nodes:
+        yield n
+        yield from _walk(n.children or [])

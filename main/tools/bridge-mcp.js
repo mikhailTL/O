@@ -420,7 +420,7 @@ const TOOLS = [
   {
     name: 'computer_run',
     description: 'Drive a desktop application through the O engine (context → plan → ground → execute → judge → heal → store). ' +
-      'Accessibility-API actions (Linux: an isolated display; macOS: the app\'s accessibility tree, the user\'s mouse untouched), every step judged and logged; a solved goal is stored as a replayable procedure. ' +
+      'Accessibility-API actions (Linux: an isolated display; macOS: the app\'s accessibility tree, with keystrokes and text delivered to that app\'s own process in the background, so the user\'s mouse, keyboard and focus are never touched and they keep working), every step judged and logged; a solved goal is stored as a replayable procedure. ' +
       'This is the path for browser-internal pages (chrome://extensions, settings, the Chrome Web Store): set app to that browser. ' +
       'Blocks until the job finishes and returns the final JobState (phase, steps, procedure_id, scores).',
     inputSchema: COMPUTER_RUN_SCHEMA,
@@ -1170,6 +1170,17 @@ async function tabAct(args) {
       // never write typed text to the log: it may be a card number
       fireAndForgetLog({ kind: 'policy', summary: `refused tab_act ${action}: payment step (${why})`.slice(0, 240), detail: { toolName: 'mcp__o__tab_act', action, app: a.app, tab: a.tab, target: String(a.target || '').slice(0, 200), reason: why } });
       return textResult(pretty({ ok: false, blocked: true, error: 'Blocked by O: O never makes payments. The user can do that part themselves.' }), true);
+    }
+  }
+  // The tab the user is looking at is theirs. Unless the task is about that very tab (O_TASK_SCOPE=mine: the
+  // user said "this tab", "my tab", "this page", ...), O works in a new background tab or its own browser, so the
+  // user keeps browsing while O works. Real run (Mac, Dec 2026): O navigated the user's active Schoology tab
+  // back and forth while they were using it.
+  if (native.platform === 'darwin' && process.env.O_TASK_SCOPE !== 'mine') {
+    const { info } = await native.tabInfo(a).catch(() => ({ info: null }));
+    if (info && info.ok && info.active && info.frontmost && info.front_window !== false) {
+      note(`tab_act ${action} refused: that is the tab the user is looking at (${String(info.url || '').slice(0, 120)})`, { url: info.url, active: true, frontmost: true });
+      return textResult(pretty({ ok: false, error: 'That tab is the one the user is looking at right now; O never takes it over. Open the page in a new background tab with mcp__o__tab_open (or in O\'s own browser) and work there, then report. Act in the user\'s own tab only when they asked for "this tab" / "my tab" / "this page".', url: info.url, title: info.title }), true);
     }
   }
   // Browser-internal pages (chrome://, edge://, about:, chrome-extension://, the web stores) refuse extensions,

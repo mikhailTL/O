@@ -68,6 +68,7 @@ const GOAL_ALLOWED_TOOLS_FLAG = ALLOWED_TOOLS_FLAG.filter((t) => t !== 'mcp__pla
 const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
 const GLANCE_MAX_TURNS = 4;
 const TRANSIENT_RETRIES = [2000, 8000, 20000];
+const MINE_RE = /\b(this|my|current|open|active|the)\s+(tab|page|quiz|form|window|screen|assignment|activity|question|doc|document)\b|\bon (my|this) (screen|chrome|safari|browser)\b|\bwhat('s| is) on (my|the) screen\b/i;
 /** API errors that mean "try again", not "the task is wrong". */
 function isTransientApiError(text) {
   return /API Error|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|Connection closed mid-response|socket hang up|fetch failed|overloaded|rate limit|\b(5\d\d|429)\b.*(error|status)|status (5\d\d|429)/i.test(String(text || ''))
@@ -137,7 +138,7 @@ Your clicks and typing never go through the user's real mouse or keyboard, and t
 
 const BROWSER_RULES = {
   // Default: the user's own browsers natively; O Link (an add-on) adds the Playwright tools when it is connected.
-  auto: `Browser — one order, always: (1) mcp__playwright__ tools = O's OWN browser (a separate, persistent, invisible Chromium profile): browser_navigate, browser_snapshot to read, then browser_click / browser_type by ref. Every web task starts here: open a site, search, read pages, fill forms, multi-step flows. (2) mcp__o__tabs_list / mcp__o__tab_read (read-only) when the task is about a tab the user already has open ("my tab", "this page", "this quiz"): read what is there, then do the clicking in O's own browser at the same URL unless it needs the user's logged-in session; mcp__o__tab_act only navigates. (3) mcp__o__computer_* only for native desktop apps and browser-internal pages (chrome://, extensions, settings) — never for ordinary web pages: it is a screenshot-and-think loop that costs minutes per click. Never ask the user to install O Link or any extension. If a site needs a login O's browser does not have, say which site in one line and ask the user to sign in there themselves; do not keep retrying. For quick facts WebSearch and WebFetch are fine.`,
+  auto: `Browser — one order, always: (1) mcp__playwright__ tools = O's OWN browser (a separate, persistent, invisible Chromium profile): browser_navigate, browser_snapshot to read, then browser_click / browser_type by ref. Every web task starts here: open a site, search, read pages, fill forms, multi-step flows. (2) mcp__o__tabs_list / mcp__o__tab_read (read-only) when the task is about a tab the user already has open ("my tab", "this page", "this quiz"): read what is there, then do the clicking in O's own browser at the same URL. When the page needs the user's logged-in session, open it in a NEW background tab in their browser (mcp__o__tab_open) and act there with mcp__o__tab_act; the tab the user is looking at is theirs and tab_act refuses it unless the user named that tab. The user keeps using their computer while you work: never bring a window to the front, never move their mouse, never type into the window they are in. (3) mcp__o__computer_* only for native desktop apps and browser-internal pages (chrome://, extensions, settings) — never for ordinary web pages: it is a screenshot-and-think loop that costs minutes per click. Never ask the user to install O Link or any extension. If a site needs a login O's browser does not have, say which site in one line and ask the user to sign in there themselves; do not keep retrying. For quick facts WebSearch and WebFetch are fine.`,
   autoLinked: `${NATIVE_BROWSER}
 O Link is connected right now, so you also have the mcp__playwright__ tools on the user's own Edge/Chrome, with every tab they have open (browser_tabs lists and selects them). Prefer them for heavy web work in Edge/Chrome (long pages, forms, many steps): read with browser_snapshot and click/type there. New tabs open in the background. Use the native tab tools for other browsers.`,
   // The user's own Edge/Chrome through O's own extension (O Link): every open tab.
@@ -882,6 +883,7 @@ class OAgent extends EventEmitter {
     };
     if (this.taskId) bridgeEnv.O_TASK_ID = this.taskId;
     bridgeEnv.O_TASK_PRIORITY = ['low', 'normal', 'high'].includes(this.priority) ? this.priority : 'normal';
+    if (this._taskScope === 'mine') bridgeEnv.O_TASK_SCOPE = 'mine';
     if (this.goalId) bridgeEnv.O_GOAL_ID = this.goalId;
     let engine = null;
     try { engine = this.getEngine(); } catch { engine = null; }
@@ -1119,6 +1121,9 @@ class OAgent extends EventEmitter {
   _runOnce(prompt, resume) {
     const s = this.settings();
     this._lastSettings = s;
+    // "this tab", "my tab", "this page", "the open tab" ...: the task is about the tab the user is looking at,
+    // so tab_act may act there. Anything else works beside the user, never in their active tab.
+    if (!resume) this._taskScope = MINE_RE.test(String(prompt || '')) ? 'mine' : 'beside';
     const files = this._writeMcpConfig(s);
     const route = routeModel(prompt, s, { resume: !!resume, goal: !!this.goalId, glance: this.glance });
     this.lastRoute = route;
@@ -1334,4 +1339,4 @@ class OAgent extends EventEmitter {
   }
 }
 
-module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, TRANSIENT_RETRIES, isTransientApiError, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };
+module.exports = { INTERNAL_PAGES, GLANCE_PROMPT, TRANSIENT_RETRIES, isTransientApiError, MINE_RE, GLANCE_ALLOWED_TOOLS_FLAG, routeModel, brainConfig, brainEnv, findTerminalMac, ownBrowserArgs, findStagehand, readsBrowserData, agentEnv, TOOL_SEARCH_ENV, DEFAULT_FAST_MODEL, MAX_TURNS_FAST, STAGEHAND_READ_TOOLS, STAGEHAND_ACT_TOOLS, STAGEHAND_MCP, browserRulesKey, BROWSER_RULES, BROWSER_MODES, NATIVE_READ_TOOLS, NATIVE_ACT_TOOLS, installedSkillServers, RESERVED_MCP, GOAL_ALLOWED_TOOLS_FLAG, ALLOWED_TOOLS_FLAG, OAgent, checkClaude, resolveClaude, findExtension, findInstalledBrowser, childEnv, fullPath, buildPersona, spawnClaude, killTree, genuiFrameProblem, PLAYWRIGHT_EXTENSION_ID, SAFE_TOOLS, APP_TOOLS, ENGINE_TOOLS, PERMISSION_MODES, GENUI_TYPES };

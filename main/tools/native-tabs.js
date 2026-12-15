@@ -181,6 +181,8 @@ function run(argv) {
   try { info.url = String(t.url()); } catch (e) {}
   try { info.active = (kind === 'safari' ? w.currentTab().index() : w.activeTabIndex()) === tidx; } catch (e) {}
   try { info.window_title = String(w.name()); } catch (e) {}
+  try { info.frontmost = !!app.frontmost(); } catch (e) {}
+  try { info.front_window = (app.windows[0] && app.windows[0].id ? app.windows[0].id() : null) === (w.id ? w.id() : undefined); } catch (e) {}
   if (op === 'info') return JSON.stringify(info);
   if (op === 'navigate') { t.url = value; info.navigated = value; return JSON.stringify(info); }
   if (op === 'text') {
