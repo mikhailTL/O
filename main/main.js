@@ -676,7 +676,11 @@ function getOverlayWindow() {
   return overlayWin;
 }
 let overlayHide = null;
-if (process.env.O_DEBUG === '1') global.__oDebug = { drawOverlay: (m) => drawOverlay(m), overlayWindow: () => overlayWin };
+if (process.env.O_DEBUG === '1') global.__oDebug = {
+  drawOverlay: (m) => drawOverlay(m), overlayWindow: () => overlayWin,
+  showBrief: (b) => { if (!briefMod) return false; if (!briefOverlay) briefOverlay = briefMod.createBriefOverlay({ BrowserWindow, screen, preload: path.join(__dirname, 'preload.js'), file: path.join(RENDERER, 'brief.html') }); briefOverlay.show(b); return true; },
+  flash: (ev) => sendToIsland(ev),
+};
 /** Draw one mark; `mark.x/y` are fractions (0..1) of the display or pixels. Hides the window once marks have faded. */
 function drawOverlay(mark) {
   const w = getOverlayWindow();
