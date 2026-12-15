@@ -412,3 +412,7 @@ body.card .chip.open .c-tip { display: none; }
   @keyframes o-fade { from { opacity: 0; } to { opacity: 1; } }
   .act:active, #expand:active { transform: none; }
 }
+
+/* Listening: the ring's halo breathes with the microphone level (--mic 0..1), the input shows the words. */
+body.listening .ring-halo { animation: o-breathe 1.6s ease-in-out infinite; box-shadow: 0 0 calc(9px + 10px * var(--mic, 0)) calc(3px + 4px * var(--mic, 0)) rgba(255, 255, 255, calc(0.28 + 0.4 * var(--mic, 0))); }
+body.listening #island .seg input::placeholder { color: rgba(255, 255, 255, 0.5); }

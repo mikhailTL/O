@@ -266,6 +266,7 @@ class TaskManager extends EventEmitter {
     const agent = this._agentFor(t);
     agent.sessionId = t.sessionId || agent.sessionId || null;
     t.agent = agent;
+    this.emit('run', { task: this.snapshot(t) });
     const onEvent = (ev) => this._onAgentEvent(t, ev);
     agent.on('event', onEvent);
     this._changed();

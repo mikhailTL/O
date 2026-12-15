@@ -361,9 +361,47 @@ async function checkRequirements() {
 
 const SCREEN_MAX = 1600; // longest side of the screenshot sent to Claude, in pixels
 
+/** One grab of the display under the cursor (or the primary one) as a nativeImage, for the live feed. */
+async function grabScreen({ display, max = 1280 } = {}) {
+  const cursor = screen.getCursorScreenPoint();
+  const displays = screen.getAllDisplays();
+  const target = display === 'primary' ? screen.getPrimaryDisplay() : screen.getDisplayNearestPoint(cursor);
+  const { width: dw, height: dh } = target.size;
+  const scale = Math.min(1, max / Math.max(dw, dh));
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(dw * scale), height: Math.round(dh * scale) } });
+  const src = (sources || []).find((x) => String(x.display_id) === String(target.id)) || (sources || [])[0];
+  if (!src || src.thumbnail.isEmpty()) throw new Error('the system returned no screen image');
+  return { image: src.thumbnail, displayIndex: Math.max(0, displays.findIndex((d) => d.id === target.id)), displays: displays.length };
+}
+
+/** The live screen feed (main/stream.js): held open by running tasks and the Glance; see_screen answers from it. */
+let screenStream = null;
+function getScreenStream() {
+  if (screenStream) return screenStream;
+  const { ScreenStream } = require('./stream');
+  screenStream = new ScreenStream({ grab: () => grabScreen({}) });
+  // O's own windows stay out of the feed for as long as it runs (one toggle, not one per frame).
+  const own = () => [islandWin, panelWin].filter((w) => w && !w.isDestroyed());
+  screenStream.on('start', () => { own().forEach((w) => { try { w.setContentProtection(true); } catch (_) {} }); logApp('note', 'screen feed started'); });
+  screenStream.on('stop', () => { own().forEach((w) => { try { w.setContentProtection(false); } catch (_) {} }); logApp('note', `screen feed stopped (${screenStream.grabs} grabs)`); screenStream.grabs = 0; });
+  return screenStream;
+}
+
 /** Screenshot of the display under the cursor (or the primary one), with O's windows hidden. */
-async function captureScreen({ display } = {}) {
+async function captureScreen({ display, wait, since } = {}) {
   let note = '';
+  // {wait: ms, since: seq}: block until the screen changes (the feed's next kept frame), then return it.
+  if (wait) {
+    const feed = getScreenStream();
+    feed.hold('wait');
+    try {
+      const f = await feed.waitForChange(since || 0, Math.min(30000, Math.max(200, Number(wait) || 0)));
+      if (!f) return { unchanged: true, seq: feed.latest() ? feed.latest().seq : since || 0, note: 'nothing on screen changed in that time' };
+      const sz = { width: f.width, height: f.height };
+      return { mimeType: 'image/jpeg', data: f.jpeg, ...sz, displays: screen.getAllDisplays().length, displayIndex: f.displayIndex, seq: f.seq, live: true, changes: require('./stream').describeChanges(feed.since(since || 0)) };
+    } finally { feed.release('wait'); }
+  }
+  if (since != null && screenStream) note = require('./stream').describeChanges(screenStream.since(since));
   if (process.platform === 'darwin') {
     const status = systemPreferences.getMediaAccessStatus('screen');
     if (status !== 'granted') {
@@ -373,6 +411,16 @@ async function captureScreen({ display } = {}) {
   const cursor = screen.getCursorScreenPoint();
   const displays = screen.getAllDisplays();
   const target = display === 'primary' ? screen.getPrimaryDisplay() : screen.getDisplayNearestPoint(cursor);
+  // The live feed answers at once when it has a frame from the last moment (no capture latency, no sleep).
+  const feed = screenStream && screenStream.running ? screenStream.latest() : null;
+  if (feed && Date.now() - feed.ts < 600 && !display) {
+    sendToIsland({ type: 'status', mood: 'browsing', text: 'Reading your screen.' });
+    return {
+      mimeType: 'image/jpeg', data: feed.jpeg, width: feed.width, height: feed.height, displays: displays.length, displayIndex: feed.displayIndex,
+      cursor: { x: Math.round((cursor.x - target.bounds.x) * feed.width / target.bounds.width), y: Math.round((cursor.y - target.bounds.y) * feed.height / target.bounds.height) },
+      note, seq: feed.seq, live: true,
+    };
+  }
   const { width: dw, height: dh } = target.size;
   const scale = Math.min(1, SCREEN_MAX / Math.max(dw, dh));
   const thumb = { width: Math.round(dw * scale), height: Math.round(dh * scale) };
@@ -392,6 +440,7 @@ async function captureScreen({ display } = {}) {
   sendToIsland({ type: 'status', mood: 'browsing', text: 'Reading your screen.' });
   const size = src.thumbnail.getSize();
   return {
+    seq: screenStream && screenStream.latest() ? screenStream.latest().seq : 0,
     mimeType: 'image/jpeg',
     data: src.thumbnail.toJPEG(80).toString('base64'),
     width: size.width,
@@ -1122,6 +1171,45 @@ function finishGlance(task, ok, result) {
   setTimeout(() => { if (glanceLine && Date.now() >= glanceLine.until) { glanceLine = null; lastAdaptKey = ''; applyAdapt('glance over'); } }, 14200);
 }
 
+// ---------------------------------------------------------------- voice (main/voice.js)
+
+let voice = null;
+let voiceTaskId = null; // the task this listening session is talking to
+let voiceQueue = [];    // clauses said while that task was still running
+function getVoice() {
+  if (voice) return voice;
+  const { Voice } = require('./voice');
+  voice = new Voice({ userDataDir: app.getPath('userData'), log: (m) => logApp('note', m) });
+  voice.on('state', ({ listening }) => {
+    if (!listening) voiceTaskId = null;
+    sendToIsland({ type: 'voice', state: listening ? 'listening' : 'off' });
+    rebuildTrayMenu();
+  });
+  voice.on('ready', (m) => logApp('note', `voice: listening${m.onDevice ? ' (on device)' : ''}, ${m.locale}`));
+  voice.on('partial', ({ text, pending }) => sendToIsland({ type: 'voice', state: 'listening', text, pending }));
+  voice.on('level', (level) => sendToIsland({ type: 'voice', state: 'listening', level }));
+  voice.on('error', (message) => { logApp('note', `voice: ${message}`); sendToIsland({ type: 'voice', state: 'error', text: message }); notify('Voice', message); });
+  // Start on the first clause, while the person is still talking; later clauses go to the same task.
+  voice.on('clause', ({ text }) => {
+    if (!tasks) return;
+    const cur = voiceTaskId ? tasks.get(voiceTaskId) : null;
+    if (cur && ['running', 'queued'].includes(cur.status)) {
+      // The task is already on it: what the person says next reaches the same session as soon as it ends.
+      voiceQueue.push(text);
+      sendToIsland({ type: 'voice', state: 'listening', sent: text, queued: voiceQueue.length });
+      return;
+    }
+    const r = startTask({ prompt: text, taskId: voiceTaskId || undefined, source: 'voice' });
+    if (r && r.ok) { voiceTaskId = r.taskId; sendToIsland({ type: 'voice', state: 'listening', sent: text }); }
+  });
+  return voice;
+}
+function toggleVoice() {
+  const v = getVoice();
+  if (v.listening) { v.stop(); return; }
+  try { v.start(); } catch (e) { logApp('note', `voice: ${e.message}`); notify('Voice', e.message); }
+}
+
 function toggleIsland() {
   if (!islandWin) { createIslandWindow(); rebuildTrayMenu(); return; }
   if (islandWin.isVisible()) { closeCommandBar({ notify: true }); islandWin.hide(); }
@@ -1415,6 +1503,9 @@ function loadAgent() {
   });
   tasks.on('changed', broadcastTasks);
   tasks.on('event', onTaskEvent);
+  // The live screen feed runs while any task runs (setting screenStream, default on).
+  tasks.on('run', ({ task }) => { if (settings.get().screenStream !== false && settings.get().screenAccess !== false) getScreenStream().hold(task.id); });
+  tasks.on('end', ({ task }) => { if (screenStream) screenStream.release(task.id); });
   tasks.on('end', onTaskEnd);
 
   scheduler = new Scheduler({ file: path.join(app.getPath('userData'), 'o-schedules.json'), onFire: fireSchedule });
@@ -1477,6 +1568,10 @@ function onTaskEvent(ev) {
 }
 
 function onTaskEnd({ task, ok, sessionId, durationMs, result }) {
+  if (task && task.id === voiceTaskId && voiceQueue.length) {
+    const more = voiceQueue.splice(0).join(' ');
+    setTimeout(() => { const r = startTask({ prompt: more, taskId: task.id, source: 'voice' }); if (r && r.ok) sendToIsland({ type: 'voice', state: voice && voice.listening ? 'listening' : 'off', sent: more }); }, 50);
+  }
   if (task && task.glance) finishGlance(task, ok, result);
   if (chats) { chats.setSessionFor(task.id, sessionId); broadcast({ type: 'chats' }); }
   if (goals) goals.onTaskEnd({ task, ok, result }).catch((err) => logApp('note', `Goal cycle not recorded: ${err.message}`, { taskId: task.id }));
@@ -1671,6 +1766,7 @@ function registerIpc() {
         { type: 'separator' },
         { label: 'Discreet (circle only, hugs the bar, nothing pops up)', type: 'checkbox', checked: !!settings.get().discreet, click: (mi) => setDiscreet(mi.checked) },
         { label: 'Glance at my screen (answer replaces the O)', accelerator: 'CommandOrControl+Shift+G', click: () => startGlance() },
+        { label: voice && voice.listening ? 'Stop listening' : 'Talk to O (on-device speech)', accelerator: 'CommandOrControl+Shift+V', click: () => toggleVoice() },
         { label: 'Presence', submenu: [
           ['Bold', 1], ['Normal', 0.75], ['Subtle', 0.45], ['Ghost', 0.15],
         ].map(([label, v]) => ({ label, type: 'radio', checked: Math.abs((Number(settings.get().presence) || 1) - v) < 0.06, click: () => setPresence(v) })) },
@@ -2170,6 +2266,7 @@ app.whenReady().then(() => {
     const r = shortcuts.registerSummon(globalShortcut, toggleCommandBar);
     try { globalShortcut.register('CommandOrControl+Shift+Space', togglePanel); } catch (_) {}
     try { globalShortcut.register('CommandOrControl+Shift+G', () => startGlance()); } catch (_) {} // Glance from any mode
+    try { globalShortcut.register('CommandOrControl+Shift+V', () => toggleVoice()); } catch (_) {} // talk to O
     if (process.platform === 'win32') {
       console.log(r.summon ? `[o] command bar shortcut: ${r.summon} (tried ${r.tried.join(', ')})` : `[o] no launcher shortcut free (tried ${r.tried.join(', ')}); Ctrl+Shift+O only`);
     }

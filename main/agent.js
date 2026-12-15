@@ -57,7 +57,7 @@ const NATIVE_ACT_TOOLS = ['mcp__o__tab_act', 'mcp__o__tab_open'];
 const STAGEHAND_READ_TOOLS = ['mcp__stagehand__web_observe', 'mcp__stagehand__web_extract'];
 const STAGEHAND_ACT_TOOLS = ['mcp__stagehand__web_act'];
 const BROWSER_MODES = ['auto', 'link', 'mine', 'separate'];
-const SAFE_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'NotebookRead', 'mcp__o__see_screen', 'mcp__o__ui_emit', 'mcp__o__ui_morph', 'mcp__o__ui_dock', ...ENGINE_TOOLS.filter((t) => t !== 'mcp__o__provision'), ...APP_TOOLS, ...NATIVE_READ_TOOLS, ...STAGEHAND_READ_TOOLS];
+const SAFE_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'NotebookRead', 'mcp__o__see_screen', 'mcp__o__screen_wait', 'mcp__o__ui_emit', 'mcp__o__ui_morph', 'mcp__o__ui_dock', ...ENGINE_TOOLS.filter((t) => t !== 'mcp__o__provision'), ...APP_TOOLS, ...NATIVE_READ_TOOLS, ...STAGEHAND_READ_TOOLS];
 const SAFE_PREFIXES = ['mcp__playwright__', 'mcp__sandbox__'];
 const ALLOWED_TOOLS_FLAG = [...SAFE_TOOLS, 'mcp__o__provision', 'mcp__playwright', 'mcp__sandbox'];
 // A goal cycle's browser calls are not pre-allowed: each one reaches the bridge's approve tool, where checkpoint
@@ -65,7 +65,7 @@ const ALLOWED_TOOLS_FLAG = [...SAFE_TOOLS, 'mcp__o__provision', 'mcp__playwright
 const GOAL_ALLOWED_TOOLS_FLAG = ALLOWED_TOOLS_FLAG.filter((t) => t !== 'mcp__playwright');
 // Glance (discreet mode, one click on the circle): look at the screen and answer in one short line. Read-only by
 // construction: no clicking, typing, browsing or files — these are the only tools the process may call.
-const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
+const GLANCE_ALLOWED_TOOLS_FLAG = ['mcp__o__see_screen', 'mcp__o__screen_wait', 'mcp__o__computer_tree', 'mcp__o__tabs_list', 'mcp__o__tab_read', 'WebSearch', 'WebFetch'];
 const GLANCE_MAX_TURNS = 4;
 const TRANSIENT_RETRIES = [2000, 8000, 20000];
 const MINE_RE = /\b(this|my|current|open|active|the)\s+(tab|page|quiz|form|window|screen|assignment|activity|question|doc|document)\b|\bon (my|this) (screen|chrome|safari|browser)\b|\bwhat('s| is) on (my|the) screen\b/i;
@@ -115,7 +115,7 @@ Speed: act directly; each step costs the user time and money. To reach a site, u
 {{BROWSER_RULES}}
 {{INTERNAL_PAGES}}
 {{SANDBOX_RULES}}
-Screen: you can see the user's screen with the mcp__o__see_screen tool (a screenshot of the display under their cursor). Use it whenever they mention what's on their screen ("this", "this page", "this question", "can you see my screen?") instead of saying you can't see it, and take a fresh one when you need to see changes. To act on a web page they're looking at, use your browser tools in that tab.
+Screen: you can see the user's screen with the mcp__o__see_screen tool (a screenshot of the display under their cursor; while you work O keeps a live feed, so it answers at once and tells you what changed since your last look). After an action whose effect shows on screen, call mcp__o__screen_wait instead of sleeping: it returns the moment the screen changes. Use it whenever they mention what's on their screen ("this", "this page", "this question", "can you see my screen?") instead of saying you can't see it, and take a fresh one when you need to see changes. To act on a web page they're looking at, use your browser tools in that tab.
 Desktop apps: you can operate desktop applications yourself through O's computer-use engine (Linux: an isolated display; macOS: each app's accessibility tree, without the user's mouse or keyboard): mcp__o__computer_run {goal, app} plans and runs it and stores the result as a procedure, mcp__o__computer_replay replays a stored procedure with no model calls, mcp__o__computer_tree and mcp__o__computer_find read the app's accessibility tree. The user's own mouse and keyboard are never touched. If computer_run fails, read its error and call it again with a corrected goal rather than driving the display yourself.${process.platform === 'win32' ? `
 Windows: this PC has no accessibility prompts, so computer_run acts on the real desktop through UI Automation and, when a control has no pattern, by clicking and typing; it can change settings, install programs and work in any app or browser. Also: mcp__o__win_powershell {script} runs PowerShell (prefer it for files, services, scheduled tasks, network, system information), mcp__o__win_open_settings {page} opens a Windows Settings page, mcp__o__win_winget_install {id} installs software, mcp__o__win_set_registry writes registry values. Security controls (Defender, SmartScreen, firewall, UAC, credential stores) are refused by the engine; do not try to route around them.` : ''}
 Computer: you may use Bash and file tools; depending on the user's settings, risky actions are either recorded or sent to them for approval. Never do anything destructive or irreversible (deleting the user's files, purchases, sending messages or emails as the user, posting publicly, entering passwords or payment details) without saying exactly what you will do and getting a clear yes first. Never type in credentials; if a site needs a login, ask the user to sign in themselves.

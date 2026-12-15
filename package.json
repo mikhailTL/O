@@ -38,7 +38,12 @@
       "package.json"
     ],
     "mac": {
-      "category": "public.app-category.utilities"
+      "category": "public.app-category.utilities",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "O listens for what you ask it to do. Speech is recognized on this Mac and never leaves it.",
+        "NSSpeechRecognitionUsageDescription": "O turns what you say into tasks, on this Mac.",
+        "NSAppleEventsUsageDescription": "O reads and drives your browser tabs without touching your mouse or keyboard."
+      }
     },
     "win": {
       "target": "nsis"

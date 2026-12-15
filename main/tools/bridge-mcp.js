@@ -344,7 +344,7 @@ const TOOLS = [
     name: 'see_screen',
     description: 'Take a screenshot of the user\'s screen (the display under their mouse cursor) and look at it. ' +
       'Use this whenever the user refers to what is on their screen ("this", "this page", "this question", "what I\'m looking at"), ' +
-      'or when seeing their screen would help. It is a still image; call it again for a fresh view. O\'s own windows are hidden from it.',
+      'or when seeing their screen would help. While you work O keeps a live feed of the display, so this answers at once with the latest frame and says what changed since your last look; mcp__o__screen_wait waits for the next change. O\'s own windows are hidden from it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -352,6 +352,12 @@ const TOOLS = [
       },
       additionalProperties: false,
     },
+  },
+  {
+    name: 'screen_wait',
+    description: 'Wait until something on the user\'s screen changes (O keeps a live feed of the display while you work), then return the new frame and where it changed. ' +
+      'Use it right after an action whose effect shows on screen (a click, a submit, a page load) instead of sleeping and taking another screenshot. Returns at once if the screen already changed since your last look.',
+    inputSchema: { type: 'object', properties: { seconds: { type: 'number', minimum: 0.2, maximum: 30, description: 'How long to wait at most (default 5).' } }, additionalProperties: false },
   },
   {
     name: 'log_note',
@@ -731,15 +737,33 @@ function summarizeJob(job) {
 
 // ---------------------------------------------------------------- tools
 
+let lastScreenSeq = 0; // the live feed's frame number of this agent's last look
+
 async function seeScreen(args) {
   if (!SCREEN_URL) return textResult('Screen access is not set up in this O.', true);
   try {
-    const r = await request('POST', SCREEN_URL, args || {}, PERM_TOKEN);
+    const r = await request('POST', SCREEN_URL, { ...(args || {}), since: lastScreenSeq }, PERM_TOKEN);
     if (!r || r.error || !r.data) return textResult((r && r.error) || 'Could not capture the screen.', true);
-    const info = `Screenshot of the user's screen (${r.width}x${r.height}${r.displays > 1 ? `, display ${r.displayIndex + 1} of ${r.displays}` : ''}).` +
+    if (r.seq) lastScreenSeq = r.seq;
+    const info = `Screenshot of the user's screen (${r.width}x${r.height}${r.displays > 1 ? `, display ${r.displayIndex + 1} of ${r.displays}` : ''}${r.live ? ', from the live feed' : ''}).` +
       (r.cursor ? ` Their mouse cursor is at about (${r.cursor.x}, ${r.cursor.y}) in this image.` : '') +
       (r.note ? ' ' + r.note : '');
     return { content: [{ type: 'image', data: r.data, mimeType: r.mimeType || 'image/jpeg' }, { type: 'text', text: info }] };
+  } catch (e) {
+    return textResult(e.message, true);
+  }
+}
+
+/** Wait until the screen changes (the live feed's next kept frame), then return that frame. */
+async function screenWait(args) {
+  if (!SCREEN_URL) return textResult('Screen access is not set up in this O.', true);
+  const seconds = Math.min(30, Math.max(0.2, Number(args && args.seconds) || 5));
+  try {
+    const r = await request('POST', SCREEN_URL, { wait: Math.round(seconds * 1000), since: lastScreenSeq }, PERM_TOKEN);
+    if (!r || r.error) return textResult((r && r.error) || 'Could not watch the screen.', true);
+    if (r.unchanged) { if (r.seq) lastScreenSeq = r.seq; return textResult(`Nothing on screen changed in ${seconds} s.`); }
+    if (r.seq) lastScreenSeq = r.seq;
+    return { content: [{ type: 'image', data: r.data, mimeType: r.mimeType || 'image/jpeg' }, { type: 'text', text: `The screen changed (${r.width}x${r.height}, live feed). ${r.changes || ''}`.trim() }] };
   } catch (e) {
     return textResult(e.message, true);
   }
@@ -1238,6 +1262,8 @@ async function callTool(name, args) {
       return textResult(JSON.stringify(await approve(args)));
     case 'see_screen':
       return seeScreen(args);
+    case 'screen_wait':
+      return screenWait(args);
     case 'log_note':
       return logNote(args);
     case 'provision':

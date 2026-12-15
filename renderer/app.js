@@ -166,6 +166,24 @@
     island.setAttribute('aria-label', `${s.k}${s.v ? ', ' + s.v : ''}. Click to type a task`);
   }
 
+  // ------------------------------------------------------------ voice: the live transcript in the bar
+  // While O listens the ring breathes, the words appear in the input as they are recognized, and the part
+  // already sent to the task leaves the field; "Sent" flashes once per clause.
+  let voiceOn = false;
+  function applyVoice(ev) {
+    if (ev.state === 'error') { voiceOn = false; body.classList.remove('listening'); setFlash('Voice', ev.text || 'could not listen', 'danger', 6000); return; }
+    const on = ev.state === 'listening';
+    if (on !== voiceOn) {
+      voiceOn = on;
+      body.classList.toggle('listening', on);
+      if (on) { focusInput({ fromMain: true }); setFlash('Listening', 'Say what O should do', 'working', 4000); }
+      else { if (!clean(input.value)) blurInput(); setFlash('Voice', 'Stopped listening', 'idle', 2500); }
+    }
+    if (typeof ev.level === 'number') root.style.setProperty('--mic', String(Math.min(1, ev.level)));
+    if (typeof ev.pending === 'string') { input.value = ev.pending; body.classList.toggle('has-text', !!clean(input.value)); layoutCluster(); }
+    if (ev.sent) { setFlash(ev.queued ? 'Heard, queued' : 'Sent', clip(ev.sent, 80), 'success', 3000); input.value = ''; body.classList.remove('has-text'); layoutCluster(); }
+  }
+
   // ------------------------------------------------------------ a Glance answer where the O was
   // The letter, number or word replaces the ring glyph for a few seconds (the disc widens to fit it), then the
   // ring comes back. A fresh glance or a click clears it early.
@@ -745,6 +763,9 @@
         break;
       case 'island-collapse':
         applyCollapse(!!ev.on);
+        break;
+      case 'voice':
+        applyVoice(ev);
         break;
       case 'glance':
         if (ev.state === 'looking') { showAnswer(''); setFlash('Glance', 'Looking at your screen…', 'working', 60000); }
