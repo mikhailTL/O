@@ -749,6 +749,7 @@ function summarizeJob(job) {
 // ---------------------------------------------------------------- tools
 
 let lastScreenSeq = 0; // the live feed's frame number of this agent's last look
+let sameLooks = 0;     // consecutive see_screen calls that returned the same feed frame: the stuck detector
 let lastScreenSize = null; // {width, height} of the last screenshot the model saw: overlay coordinates are in it
 const OVERLAY_URL = SCREEN_URL ? SCREEN_URL.replace(/\/screen$/, '/overlay') : '';
 
@@ -776,11 +777,13 @@ async function seeScreen(args) {
   try {
     const r = await request('POST', SCREEN_URL, { ...(args || {}), since: lastScreenSeq }, PERM_TOKEN);
     if (!r || r.error || !r.data) return textResult((r && r.error) || 'Could not capture the screen.', true);
+    sameLooks = r.seq && r.seq === lastScreenSeq ? sameLooks + 1 : 0;
     if (r.seq) lastScreenSeq = r.seq;
     lastScreenSize = { width: r.width, height: r.height };
+    const stuck = sameLooks >= 2 ? ` NOTHING HAS CHANGED on screen across your last ${sameLooks + 1} looks: what you are doing is not working. Change strategy now — a different route (keyboard, URL, another tool), scroll, a different element — instead of repeating the same action.` : '';
     const info = `Screenshot of the user's screen (${r.width}x${r.height}${r.displays > 1 ? `, display ${r.displayIndex + 1} of ${r.displays}` : ''}${r.live ? ', from the live feed' : ''}).` +
       (r.cursor ? ` Their mouse cursor is at about (${r.cursor.x}, ${r.cursor.y}) in this image.` : '') +
-      (r.note ? ' ' + r.note : '');
+      (r.note ? ' ' + r.note : '') + stuck;
     return { content: [{ type: 'image', data: r.data, mimeType: r.mimeType || 'image/jpeg' }, { type: 'text', text: info }] };
   } catch (e) {
     return textResult(e.message, true);
