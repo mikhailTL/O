@@ -557,7 +557,7 @@ class OAgent extends EventEmitter {
    * @param {() => ({url:string, token:string}|null)} [o.getEngine]  running engine endpoint, if any
    * @param {() => (string|null)} [o.getChatId]  id of the open chat: the bridge's GenUI surface is `chat:<id>` (else `chat:default`)
    */
-  constructor({ userDataDir, getSettings, onPermissionRequest, captureScreen, onOverlay, getLinkEndpoint, actionLog, getEngine, getChatId, taskId, onSchedule, onGoal, goalId, glance, findStagehand: findStagehandImpl } = {}) {
+  constructor({ userDataDir, getSettings, onPermissionRequest, captureScreen, onOverlay, harnessText, getLinkEndpoint, actionLog, getEngine, getChatId, taskId, onSchedule, onGoal, goalId, glance, findStagehand: findStagehandImpl } = {}) {
     super();
     this.findStagehand = typeof findStagehandImpl === 'function' ? findStagehandImpl : findStagehand;
     // A task agent (one per task in main/tasks.js) tags every event and log entry with its task id and
@@ -574,6 +574,7 @@ class OAgent extends EventEmitter {
     this.onPermissionRequest = onPermissionRequest || null;
     this.captureScreen = captureScreen || null;
     this.onOverlay = onOverlay || null;
+    this.harnessText = typeof harnessText === 'function' ? harnessText : null; // (prompt) => learned harness text for the persona
     this.getLinkEndpoint = getLinkEndpoint || (() => null);
     this.actionLog = actionLog || null;
     this.getEngine = getEngine || (() => null);
@@ -983,7 +984,9 @@ class OAgent extends EventEmitter {
     const cfgText = JSON.stringify(cfg, null, 2);
     fs.writeFileSync(file, cfgText, { mode: 0o600 });
     const sp = path.join(this.userDataDir, `o-persona${tag}.md`);
-    const personaText = buildPersona(s, { linked, sandbox: !!tmac }) + (noBrowser ? noBrowserNote : '');
+    let personaText = buildPersona(s, { linked, sandbox: !!tmac }) + (noBrowser ? noBrowserNote : '');
+    // The learned harness (main/harness.js): guardrails, tool routes, memory and the skills that apply to this task.
+    if (this.harnessText && !this.glance) { try { personaText += this.harnessText(this._currentPrompt || ''); } catch (_) { /* the base persona still stands */ } }
     fs.writeFileSync(sp, personaText);
     // What a pre-spawned process was started with: if any of it changed, the warm process is stale.
     const fingerprint = crypto.createHash('sha256').update(cfgText + '\0' + personaText + '\0' + JSON.stringify(s)).digest('hex');
@@ -1152,6 +1155,7 @@ class OAgent extends EventEmitter {
   _runOnce(prompt, resume) {
     const s = this.settings();
     this._lastSettings = s;
+    this._currentPrompt = prompt;
     // "this tab", "my tab", "this page", "the open tab" ...: the task is about the tab the user is looking at,
     // so tab_act may act there. Anything else works beside the user, never in their active tab.
     if (!resume) {

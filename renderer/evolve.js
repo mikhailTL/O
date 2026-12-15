@@ -235,7 +235,24 @@
     $('btn-evolve').setAttribute('aria-label', n ? `Evolution, ${n} waiting for you` : 'Evolution');
   }
 
+  async function refreshHarness() {
+    if (!has('harnessStatus')) return;
+    let h;
+    try { h = await o.harnessStatus(); } catch (_) { return; }
+    if (!h || !h.version) return;
+    const v = h.versions && h.versions[h.version];
+    const n = v ? (v.ok || 0) + (v.failed || 0) : 0;
+    const t = $('harness-t');
+    if (t) t.textContent = `Version ${h.version}` + (v && v.lesson ? ` · ${v.lesson}` : h.version > 1 ? '' : ' · nothing learned yet') + (n ? ` · ${v.ok}/${n} tasks ok since` : '');
+    const sk = $('harness-s');
+    if (sk && h.skills && h.skills.length) sk.textContent = `Playbooks: ${h.skills.map((x) => x.replace(/\.md$/, '')).join(', ')}. ${sk.dataset.base || sk.textContent}`;
+    if (sk && !sk.dataset.base) sk.dataset.base = sk.textContent;
+  }
+  const hOpen = $('harness-open');
+  if (hOpen && has('harnessOpen')) hOpen.addEventListener('click', () => o.harnessOpen());
+
   async function refresh() {
+    refreshHarness();
     if (!has('evolveView')) return;
     let r;
     try { r = await o.evolveView(48); } catch (err) { r = { ok: false, error: err && err.message }; }

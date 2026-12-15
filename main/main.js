@@ -1527,6 +1527,7 @@ function loadAgent() {
     userDataDir: app.getPath('userData'),
     getSettings: () => settings.get(),
     captureScreen,
+    harnessText: (prompt) => (settings.get().harnessLearn === false ? '' : getHarness().personaText(prompt)),
     onOverlay: (mark) => { drawOverlay(mark); return { ok: true }; },
     actionLog,
     getEngine: () => (engine && engine.status().ready ? { url: engine.status().url, token: engine.status().token } : null),
@@ -1614,7 +1615,58 @@ function onTaskEvent(ev) {
   }
 }
 
+// ---------------------------------------------------------------- the harness (main/harness.js)
+
+let harness = null;
+function getHarness() {
+  if (harness) return harness;
+  const { Harness } = require('./harness');
+  harness = new Harness({
+    dir: path.join(app.getPath('userData'), 'harness'),
+    ask: (prompt) => askFast(prompt),
+    trajectory: (taskId) => (actionLog ? actionLog.tail(2000).filter((e) => e && e.detail && e.detail.taskId === taskId) : []),
+    log: (m, d) => logApp('note', m, d),
+  });
+  harness.on('learned', (e) => broadcast({ type: 'harness', ...harness.status(), last: e }));
+  harness.on('rollback', (e) => { notify('O rolled back a lesson', e.why); broadcast({ type: 'harness', ...harness.status(), rollback: e }); });
+  return harness;
+}
+
+/** One answer from the fast model, no tools, no session: the harness reflector and other short jobs. */
+function askFast(prompt) {
+  const { spawnClaude, childEnv, resolveClaude, brainEnv, DEFAULT_FAST_MODEL } = require('./agent');
+  const s = settings.get();
+  const model = s.fastModel == null ? DEFAULT_FAST_MODEL : String(s.fastModel).trim();
+  return new Promise((resolve, reject) => {
+    const args = ['-p', '--output-format', 'json', '--max-turns', '1', '--strict-mcp-config', '--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,WebSearch,WebFetch,Read,Glob,Grep,LS,Task,AskUserQuestion'];
+    if (model && !/^off$/i.test(model)) args.push('--model', model);
+    let child;
+    try { child = spawnClaude(resolveClaude(s.claudePath), args, { cwd: s.cwd || app.getPath('userData'), env: childEnv(brainEnv ? brainEnv(s) : {}), stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return reject(e); }
+    let out = '', err = '';
+    const t = setTimeout(() => { try { child.kill(); } catch (_) {} reject(new Error('askFast timed out')); }, 90000);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => { clearTimeout(t); reject(e); });
+    child.on('close', () => {
+      clearTimeout(t);
+      // --output-format json is one object; stream-json (older CLIs, the fake) is one object per line: take the result.
+      let r = null;
+      try { r = JSON.parse(out); } catch (_) {
+        for (const line of out.split('\n').reverse()) { try { const o = JSON.parse(line); if (o && o.type === 'result') { r = o; break; } } catch (_) {} }
+      }
+      if (!r) return reject(new Error((err || out).trim().split('\n').pop() || 'no reply'));
+      if (r.is_error) return reject(new Error(String(r.result || 'error').slice(0, 300)));
+      resolve(String(r.result || ''));
+    });
+    child.stdin.end(prompt);
+  });
+}
+
 function onTaskEnd({ task, ok, sessionId, durationMs, result }) {
+  // Learn from every finished task (not a Glance): the reflector runs on the fast model, in the background.
+  if (task && task.source !== 'glance' && !task.glance && settings.get().harnessLearn !== false) {
+    getHarness().learnFromTask({ taskId: task.id, prompt: task.prompt, ok, result, error: task.error, source: task.source }).catch(() => {});
+  }
   if (task && task.id === voiceTaskId && voiceQueue.length) {
     const more = voiceQueue.splice(0).join(' ');
     setTimeout(() => { const r = startTask({ prompt: more, taskId: task.id, source: 'voice' }); if (r && r.ok) sendToIsland({ type: 'voice', state: voice && voice.listening ? 'listening' : 'off', sent: more }); }, 50);
@@ -2144,6 +2196,8 @@ function registerIpc() {
   });
   // ---------- self-evolution (Evolution view) ----------
   const noEvolve = { ok: false, error: 'Evolution is unavailable until the engine is running.' };
+  ipcMain.handle('harness:status', () => { try { return getHarness().status(); } catch (e) { return { error: e.message }; } });
+  ipcMain.handle('harness:open', () => { try { return shell.openPath(getHarness().dir); } catch (e) { return e.message; } });
   ipcMain.handle('evolve:view', (_e, hours) => (evolveHost && engineReady() ? evolveHost.view(hours) : noEvolve));
   ipcMain.handle('evolve:approve', (_e, id) => (evolveHost ? evolveHost.approve(String(id || '')) : noEvolve));
   ipcMain.handle('evolve:reject', (_e, id, reason) => (evolveHost ? evolveHost.reject(String(id || ''), reason) : noEvolve));

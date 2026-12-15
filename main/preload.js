@@ -64,6 +64,8 @@ contextBridge.exposeInMainWorld('o', {
   acceptSuggestion: (sg) => ipcRenderer.invoke('learn:acceptSuggestion', sg && typeof sg === 'object' ? { id: sg.id || null, text: String(sg.text || ''), prompt: String(sg.prompt || ''), when: sg.when || null, cron: sg.cron || null } : null),
   // self-evolution (Evolution view): what O learned and added, gate results, approvals, rollback
   evolveView: (hours) => ipcRenderer.invoke('evolve:view', Number(hours) || 48),
+  harnessStatus: () => ipcRenderer.invoke('harness:status'),
+  harnessOpen: () => ipcRenderer.invoke('harness:open'),
   evolveApprove: (id) => ipcRenderer.invoke('evolve:approve', String(id || '')),
   evolveReject: (id, reason) => ipcRenderer.invoke('evolve:reject', String(id || ''), String(reason || '')),
   evolveRollback: (id) => ipcRenderer.invoke('evolve:rollback', String(id || '')),
